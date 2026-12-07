@@ -1,0 +1,74 @@
+import asyncio
+from datetime import date, datetime, timedelta
+
+from app.main import AIRPORTS
+from app.providers import DemoCache, DemoLive, parse_serpapi_option
+from app.search import SearchRequest, best_pair, candidate_hubs, leg2_day_offsets, rank_cached, run_search, stay_ok
+
+
+def req(**kw):
+    base = dict(origin="YVR", destination="LIS", exit_start=date.today() + timedelta(days=30),
+                exit_end=date.today() + timedelta(days=36), stay_min=2, stay_max=4)
+    return SearchRequest(**{**base, **kw})
+
+
+def test_candidate_hubs_respect_detour_and_exclude_endpoints():
+    hubs = candidate_hubs(req(max_detour=1.3), AIRPORTS)
+    codes = [h["code"] for h in hubs]
+    assert "YVR" not in codes and "LIS" not in codes
+    assert all(h["detour"] <= 1.3 for h in hubs)
+    assert "SYD" not in codes
+
+
+def test_explicit_via_list_ignores_detour_limit():
+    hubs = candidate_hubs(req(via=["SYD", "KEF"], max_detour=1.1), AIRPORTS)
+    assert {h["code"] for h in hubs} == {"SYD", "KEF"}
+
+
+def test_stay_rules():
+    r = req(stay_min=2, stay_max=3)
+    arrive = datetime(2027, 1, 10, 22, 0)
+    assert stay_ok(r, arrive, datetime(2027, 1, 12, 8, 0))
+    assert not stay_ok(r, arrive, datetime(2027, 1, 11, 8, 0))
+    assert not stay_ok(r, arrive, datetime(2027, 1, 14, 8, 0))
+    h = req(stay_unit="hours", stay_min=8, stay_max=20)
+    assert stay_ok(h, arrive, datetime(2027, 1, 11, 9, 0))
+    assert not stay_ok(h, arrive, datetime(2027, 1, 11, 4, 0))
+    assert list(leg2_day_offsets(h)) == [0, 1, 2]
+
+
+def test_rank_cached_pairs_dates_within_stay_window():
+    r = req()
+    d = r.exit_start
+    leg1 = {"KEF": {d: {"price": 300}}}
+    leg2 = {"KEF": {d + timedelta(days=1): {"price": 10}, d + timedelta(days=3): {"price": 150},
+                    d + timedelta(days=9): {"price": 5}}}
+    combos = rank_cached(r, leg1, leg2)
+    assert [c["estimate"] for c in combos] == [450]
+
+
+def test_best_pair_picks_cheapest_valid():
+    r = req(stay_min=1, stay_max=2)
+    o1 = [{"price": 100, "arrive": "2027-01-10 10:00"}, {"price": 50, "arrive": "2027-01-10 23:00"}]
+    o2 = [{"price": 80, "depart": "2027-01-11 07:00"}, {"price": 200, "depart": "2027-01-15 07:00"}]
+    total, a, b, _ = best_pair(r, o1, o2)
+    assert total == 130 and a["price"] == 50
+
+
+def test_parse_serpapi_option():
+    o = {"price": 520, "total_duration": 820, "layovers": [{"id": "LHR"}], "flights": [
+        {"departure_airport": {"id": "CDG", "time": "2026-03-03 10:10"}, "arrival_airport": {"id": "LHR", "time": "2026-03-03 10:40"}, "airline": "British Airways", "flight_number": "BA 301"},
+        {"departure_airport": {"id": "LHR", "time": "2026-03-03 12:10"}, "arrival_airport": {"id": "AUS", "time": "2026-03-03 16:50"}, "airline": "British Airways", "flight_number": "BA 191"}]}
+    p = parse_serpapi_option(o)
+    assert p["stops"] == 1 and p["via"] == ["LHR"] and p["arrive"] == "2026-03-03 16:50"
+
+
+def test_end_to_end_demo_respects_budget():
+    r = req(live_budget=10, check_single_ticket=True)
+    out = asyncio.run(run_search(r, DemoCache(AIRPORTS, "USD"), DemoLive(AIRPORTS, "USD", "business"), AIRPORTS))
+    assert out["results"]
+    assert out["stats"]["live_calls"] <= 10
+    totals = [x["total"] for x in out["results"]]
+    assert totals == sorted(totals)
+    for x in out["results"]:
+        assert r.exit_start.isoformat() <= x["d1"] <= r.exit_end.isoformat()

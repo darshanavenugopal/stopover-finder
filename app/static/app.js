@@ -1,0 +1,163 @@
+const $ = (id) => document.getElementById(id);
+const store = window.localStorage;
+const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget"];
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function money(v, cur) {
+  if (v == null) return "—";
+  try { return new Intl.NumberFormat(undefined, { style: "currency", currency: cur, maximumFractionDigits: 0 }).format(v); }
+  catch { return `${Math.round(v)} ${cur}`; }
+}
+
+function fmtDate(iso) {
+  return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+function fmtTime(s) { return s.slice(11, 16); }
+
+function setupAutocomplete(inputId, listId) {
+  let timer;
+  $(inputId).addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = $(inputId).value.trim();
+    if (q.length < 2 || /^[A-Za-z]{3} —/.test(q)) return;
+    timer = setTimeout(async () => {
+      const res = await fetch(`api/airports?q=${encodeURIComponent(q)}`);
+      const list = await res.json();
+      $(listId).innerHTML = list.map((a) => `<option value="${esc(a.code)}">${esc(a.city_name)} — ${esc(a.name)}</option>`).join("");
+    }, 150);
+  });
+}
+
+function loadPrefs() {
+  for (const f of FIELDS) { const v = store.getItem("sf." + f); if (v !== null) $(f).value = v; }
+  $("serpKey").value = store.getItem("sf.serpKey") || "";
+  $("tpToken").value = store.getItem("sf.tpToken") || "";
+  $("demo").checked = store.getItem("sf.demo") === "1";
+  $("singleTicket").checked = store.getItem("sf.singleTicket") === "1";
+  const today = new Date();
+  const plus = (d) => new Date(today.getTime() + d * 864e5).toISOString().slice(0, 10);
+  $("exitStart").min = plus(0);
+  $("exitStart").value = store.getItem("sf.exitStart") >= plus(0) ? store.getItem("sf.exitStart") : plus(30);
+  $("exitEnd").value = store.getItem("sf.exitEnd") >= $("exitStart").value ? store.getItem("sf.exitEnd") : plus(37);
+}
+
+function savePrefs() {
+  for (const f of FIELDS) store.setItem("sf." + f, $(f).value);
+  store.setItem("sf.exitStart", $("exitStart").value);
+  store.setItem("sf.exitEnd", $("exitEnd").value);
+  store.setItem("sf.singleTicket", $("singleTicket").checked ? "1" : "0");
+}
+
+function notice(text, kind = "") {
+  $("warnings").insertAdjacentHTML("beforeend", `<div class="notice ${kind}">${esc(text)}</div>`);
+}
+
+function legCell(leg, date, url) {
+  const stops = leg.stops === 0 ? "nonstop" : `${leg.stops} stop${leg.stops > 1 ? "s" : ""}${leg.via.length ? " via " + leg.via.join(", ") : ""}`;
+  const link = url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Google Flights</a>` : "";
+  return `${esc(fmtDate(date))} <span class="mono">${esc(fmtTime(leg.depart))}→${esc(fmtTime(leg.arrive))}</span>${leg.arrive.slice(0, 10) !== leg.depart.slice(0, 10) ? " <small style='display:inline'>+1</small>" : ""}
+    <small>${esc(leg.from)}→${esc(leg.to)} · ${esc(leg.airlines.join(", "))} · ${esc(stops)} · ${money(leg.price, CUR)}${link}</small>`;
+}
+
+let CUR = "USD";
+
+function render(data) {
+  CUR = $("currency").value;
+  for (const w of data.warnings) notice(w);
+  if (data.demo) notice("Demo data: these prices and flights are made up.");
+
+  const s = data.stats;
+  $("stats").textContent = `${data.results.length} live options · ${s.live_calls ?? 0} live searches used${s.live_cache_hits ? ` (+${s.live_cache_hits} reused from the last 6 h)` : ""} · ${s.combos_considered ?? 0} cached date/city combinations compared`;
+
+  if (data.results.length) {
+    const single = data.results.some((r) => r.single_ticket);
+    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${single ? "<th>One ticket</th>" : ""}<th>Cached est.</th></tr></thead><tbody>` +
+      data.results.map((r, i) => `<tr>
+        <td>${i + 1}</td>
+        <td class="num"><strong>${money(r.total, CUR)}</strong></td>
+        <td><strong>${esc(r.hub_name)}</strong> <span class="mono">${esc(r.hub)}</span></td>
+        <td>${legCell(r.leg1, r.d1, r.leg1_url)}</td>
+        <td>${esc(r.stay)}</td>
+        <td>${legCell(r.leg2, r.d2, r.leg2_url)}</td>
+        ${single ? `<td class="num">${r.single_ticket ? (r.single_ticket.url ? `<a href="${esc(r.single_ticket.url)}" target="_blank" rel="noopener">${money(r.single_ticket.price, CUR)}</a>` : money(r.single_ticket.price, CUR)) : ""}</td>` : ""}
+        <td class="num muted">${money(r.estimate, CUR)}</td>
+      </tr>`).join("") + "</tbody>";
+  } else {
+    $("results").innerHTML = `<tbody><tr><td class="muted">No live results. See the notes above and the cached estimates below.</td></tr></tbody>`;
+  }
+  $("resultsCard").hidden = false;
+
+  if (data.estimates.length) {
+    $("estimates").innerHTML = `<thead><tr><th>Estimate</th><th>Stopover</th><th>Leg 1 date</th><th>Leg 2 date</th><th>Leg 1</th><th>Leg 2</th></tr></thead><tbody>` +
+      data.estimates.map((e) => `<tr><td class="num">${money(e.estimate, CUR)}</td><td>${esc(e.hub_name)} <span class="mono">${esc(e.hub)}</span></td>
+        <td>${esc(fmtDate(e.d1))}</td><td>${esc(fmtDate(e.d2))}</td><td class="num">${money(e.price1, CUR)}</td><td class="num">${money(e.price2, CUR)}</td></tr>`).join("") + "</tbody>";
+    $("estimatesCard").hidden = false;
+  }
+
+  $("hubs").textContent = data.hubs.map((h) => `${h.code} (${h.detour}×${h.cached_leg1 && h.cached_leg2 ? "" : ", no cached data"})`).join(" · ");
+  $("hubsCard").hidden = !data.hubs.length;
+}
+
+async function search(ev) {
+  ev.preventDefault();
+  savePrefs();
+  $("warnings").innerHTML = "";
+  for (const id of ["resultsCard", "estimatesCard", "hubsCard"]) $(id).hidden = true;
+  const body = {
+    origin: $("origin").value, destination: $("destination").value,
+    exit_start: $("exitStart").value, exit_end: $("exitEnd").value,
+    stay_min: Number($("stayMin").value), stay_max: Number($("stayMax").value), stay_unit: $("stayUnit").value,
+    travel_class: $("travelClass").value, currency: $("currency").value,
+    via: $("via").value.split(/[,\s]+/).filter(Boolean),
+    max_detour: Number($("maxDetour").value), max_hubs: Number($("maxHubs").value), live_budget: Number($("liveBudget").value),
+    check_single_ticket: $("singleTicket").checked, demo: $("demo").checked,
+    serpapi_key: $("serpKey").value || null, travelpayouts_token: $("tpToken").value || null,
+  };
+  $("searchBtn").disabled = true;
+  $("status").textContent = "Searching… comparing cached prices, then checking the best options live (about 10–40 s).";
+  const t0 = performance.now();
+  try {
+    const res = await fetch("api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = typeof data.detail === "string" ? data.detail : (data.detail || []).map((d) => d.msg).join("; ");
+      notice(msg || `Search failed (HTTP ${res.status}).`, "error");
+      $("status").textContent = "";
+      return;
+    }
+    $("status").textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(0)} s.`;
+    render(data);
+  } catch (e) {
+    notice("Search failed: " + e.message, "error");
+    $("status").textContent = "";
+  } finally {
+    $("searchBtn").disabled = false;
+  }
+}
+
+async function init() {
+  loadPrefs();
+  setupAutocomplete("origin", "originList");
+  setupAutocomplete("destination", "destList");
+  $("form").addEventListener("submit", search);
+  $("settingsBtn").addEventListener("click", () => { $("settings").hidden = !$("settings").hidden; });
+  $("saveSettings").addEventListener("click", () => {
+    store.setItem("sf.serpKey", $("serpKey").value.trim());
+    store.setItem("sf.tpToken", $("tpToken").value.trim());
+    store.setItem("sf.demo", $("demo").checked ? "1" : "0");
+    $("settings").hidden = true;
+  });
+  $("demo").addEventListener("change", () => store.setItem("sf.demo", $("demo").checked ? "1" : "0"));
+  try {
+    const cfg = await (await fetch("api/config")).json();
+    const k = cfg.server_keys;
+    if (k.serpapi && k.travelpayouts) $("serverKeys").textContent = "This server already has keys set, so these fields are optional.";
+    else if (!$("serpKey").value && !$("tpToken").value && !$("demo").checked) $("settings").hidden = false;
+  } catch {}
+}
+
+init();

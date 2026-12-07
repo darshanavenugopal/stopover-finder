@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stopover Finder</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Stopover Finder</h1>
+  <span class="muted">Cheapest A → C → B with a stopover at C</span>
+  <button type="button" id="settingsBtn" class="link">Settings</button>
+</header>
+
+<main>
+  <section id="settings" class="card" hidden>
+    <h2>Settings</h2>
+    <p class="muted">Keys are saved only in this browser and sent with each search. <span id="serverKeys"></span></p>
+    <div class="grid">
+      <label>SerpApi key <a href="https://serpapi.com/manage-api-key" target="_blank" rel="noopener">get one</a>
+        <input id="serpKey" type="password" autocomplete="off"></label>
+      <label>Travelpayouts token <a href="https://www.travelpayouts.com/programs/100/tools/api" target="_blank" rel="noopener">get one</a>
+        <input id="tpToken" type="password" autocomplete="off"></label>
+    </div>
+    <label class="check"><input id="demo" type="checkbox"> Use demo data (made-up prices, no keys needed)</label>
+    <button type="button" id="saveSettings">Save</button>
+  </section>
+
+  <form id="form" class="card">
+    <div class="grid">
+      <label>From
+        <input id="origin" required placeholder="Airport, e.g. YVR" list="originList" autocomplete="off">
+        <datalist id="originList"></datalist></label>
+      <label>To
+        <input id="destination" required placeholder="Airport, e.g. LIS" list="destList" autocomplete="off">
+        <datalist id="destList"></datalist></label>
+      <label>Leave between
+        <input id="exitStart" type="date" required></label>
+      <label>and
+        <input id="exitEnd" type="date" required></label>
+    </div>
+
+    <fieldset>
+      <legend>Stopover</legend>
+      <div class="grid">
+        <label>Minimum <input id="stayMin" type="number" min="0" step="1" value="2" required></label>
+        <label>Maximum <input id="stayMax" type="number" min="0" step="1" value="4" required></label>
+        <label>Unit
+          <select id="stayUnit"><option value="nights">nights</option><option value="hours">hours</option></select></label>
+        <label>Cabin class
+          <select id="travelClass">
+            <option value="economy">Economy</option>
+            <option value="premium_economy">Premium Economy</option>
+            <option value="business">Business</option>
+          </select></label>
+      </div>
+      <label>Stopover cities <span class="muted">(optional, comma-separated airport codes; leave empty to suggest hubs on the way)</span>
+        <input id="via" placeholder="e.g. KEF, LHR, IST, DOH" autocomplete="off"></label>
+    </fieldset>
+
+    <details>
+      <summary>More options</summary>
+      <div class="grid">
+        <label>Currency
+          <select id="currency"><option>USD</option><option>CAD</option><option>EUR</option><option>GBP</option><option>INR</option><option>AUD</option></select></label>
+        <label>Max detour <span class="muted">(× direct distance)</span>
+          <input id="maxDetour" type="number" min="1" max="3" step="0.1" value="1.6"></label>
+        <label>Cities to try <input id="maxHubs" type="number" min="1" max="40" value="15"></label>
+        <label>Live searches per run <span class="muted">(SerpApi quota)</span>
+          <input id="liveBudget" type="number" min="0" max="200" value="20"></label>
+      </div>
+      <label class="check"><input id="singleTicket" type="checkbox"> Also price the top 3 as a single multi-city ticket (uses 3 more live searches)</label>
+    </details>
+
+    <button type="submit" id="searchBtn" class="primary">Find cheapest stopover</button>
+  </form>
+
+  <p id="status" class="status" role="status"></p>
+  <div id="warnings"></div>
+
+  <section id="resultsCard" class="card" hidden>
+    <h2>Live prices</h2>
+    <p class="muted" id="stats"></p>
+    <div class="table-wrap"><table id="results"></table></div>
+  </section>
+
+  <section id="estimatesCard" class="card" hidden>
+    <h2>Cached estimates <span class="muted">(not live; can be out of date)</span></h2>
+    <div class="table-wrap"><table id="estimates"></table></div>
+  </section>
+
+  <section id="hubsCard" class="card" hidden>
+    <details><summary>Stopover cities tried</summary><p id="hubs" class="mono"></p></details>
+  </section>
+</main>
+
+<footer class="muted">
+  Two separate tickets have no protection if the first flight is late. Check visas and baggage at the stopover.
+  · <a href="https://app.devin.ai/sessions/5045988e16fa45aa8e33783cc3ad9347" target="_blank" rel="noopener">Request changes</a>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
