@@ -1,11 +1,14 @@
+import base64
 import json
 import os
+import secrets
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -17,6 +20,21 @@ AIRPORTS = {a["code"]: a for a in json.loads((ROOT / "data" / "airports.json").r
 
 app = FastAPI(title="Stopover Finder")
 disk_cache = DiskCache()
+
+
+@app.middleware("http")
+async def password_gate(request: Request, call_next):
+    password = os.environ.get("APP_PASSWORD")
+    if not password or request.url.path == "/api/health":
+        return await call_next(request)
+    scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
+    try:
+        supplied = base64.b64decode(encoded).decode().partition(":")[2]
+    except ValueError:
+        supplied = ""
+    if scheme.lower() == "basic" and secrets.compare_digest(supplied.encode(), password.encode()):
+        return await call_next(request)
+    return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Stopover Finder"'})
 
 
 class SearchBody(BaseModel):
@@ -47,6 +65,11 @@ def config():
                         "travelpayouts": bool(os.environ.get("TRAVELPAYOUTS_TOKEN"))},
         "default_hubs": DEFAULT_HUBS,
     }
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
 
 
 @app.get("/api/airports")

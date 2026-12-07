@@ -81,3 +81,20 @@ def test_google_calendar_shortlist_shares_budget():
     assert totals == sorted(totals)
     for x in out["results"]:
         assert r.exit_start.isoformat() <= x["d1"] <= r.exit_end.isoformat()
+
+
+def test_password_gate(monkeypatch):
+    import base64
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    assert client.get("/api/airports?q=lis").status_code == 200
+    monkeypatch.setenv("APP_PASSWORD", "s3cret")
+    assert client.get("/api/airports?q=lis").status_code == 401
+    assert client.get("/api/health").status_code == 200
+    bad = base64.b64encode(b"me:nope").decode()
+    assert client.get("/api/airports?q=lis", headers={"Authorization": f"Basic {bad}"}).status_code == 401
+    good = base64.b64encode(b"me:s3cret").decode()
+    assert client.get("/api/airports?q=lis", headers={"Authorization": f"Basic {good}"}).status_code == 200

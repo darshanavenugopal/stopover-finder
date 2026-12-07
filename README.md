@@ -1,5 +1,7 @@
 # Stopover Finder
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/darshanavenugopal/stopover-finder)
+
 Finds the cheapest way to fly **A → C → B** with a stopover of a chosen length at **C**, where C and the exit date are flexible.
 
 You enter From, To, a date range to leave in, the stopover length (nights or hours), cabin class, and optionally a list of stopover cities. The app:
@@ -24,9 +26,35 @@ Add them either in the app (**Settings**, stored only in your browser) or as env
 
 One run uses at most "Max SerpApi searches per run" (default 40): 2 per stopover city for date prices, the rest for flight details. A typical run takes 20–40 s. Results are reused for 6 hours, so repeating the same search is free.
 
-> If you host this publicly with server-side keys, every visitor spends your quota. Leave the env vars unset and let people enter their own keys.
+> If your copy is on a public URL and has server-side keys, anyone who finds the URL can spend your quota. Set `APP_PASSWORD`, or leave the keys unset and enter them in Settings.
 
-## Run it
+## Get your own copy (free, no coding)
+
+1. Get a free SerpApi key (see the table above).
+2. Click **Deploy to Render** at the top of this page and sign in to Render (free; GitHub sign-in works).
+3. Render asks for three values:
+   - `APP_PASSWORD`: any password. Your browser asks for it when you open the app (leave the username blank or type anything).
+   - `SERPAPI_API_KEY`: your SerpApi key.
+   - `TRAVELPAYOUTS_TOKEN`: optional, leave blank.
+4. Click **Apply** and wait about 3 minutes. Your app's link is on the Render dashboard (`https://stopover-finder-xxxx.onrender.com`).
+
+The free plan sleeps after 15 minutes without visits, so the first page load afterwards takes about a minute. It costs nothing.
+
+### Other hosts
+
+The repo includes a `Dockerfile` that listens on `$PORT` (default 8000). Set the same environment variables.
+
+**Azure App Service** (Free F1 plan works):
+
+1. In the Azure portal: **Create a resource → Web App**. Publish: **Code**, Runtime stack: **Python 3.12**, Linux, Pricing plan: **Free F1**.
+2. **Deployment Center** → Source: **GitHub** → pick your fork or this repo, branch `main`.
+3. **Configuration → General settings → Startup command:** `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000`
+4. **Environment variables:** add `APP_PASSWORD`, `SERPAPI_API_KEY` (and optionally `TRAVELPAYOUTS_TOKEN`), then save.
+5. Open `https://<your-app>.azurewebsites.net`.
+
+Or with the Azure CLI from a clone of the repo: `az webapp up --runtime PYTHON:3.12 --sku F1 --name <your-app>`, then set the startup command and variables as above.
+
+## Run it on your computer
 
 Requires Python 3.10+.
 
@@ -51,6 +79,7 @@ Tests: `pip install pytest && python -m pytest`
 
 - `app/search.py` – hub selection, date pairing, ranking, stopover rules
 - `app/providers.py` – SerpApi (Google Flights calendar + flight search), Travelpayouts (cached), demo providers
-- `app/main.py` – FastAPI server and validation
+- `app/main.py` – FastAPI server, validation and the optional `APP_PASSWORD` gate
+- `render.yaml`, `Dockerfile` – hosting config
 - `app/static/` – the web UI
 - `data/airports.json` – airport codes and coordinates (from Travelpayouts data)
