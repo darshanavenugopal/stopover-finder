@@ -75,7 +75,7 @@ function render(data) {
 
   if (data.results.length) {
     const single = data.results.some((r) => r.single_ticket);
-    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${single ? "<th>One ticket</th>" : ""}<th>Cached est.</th></tr></thead><tbody>` +
+    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${single ? "<th>One ticket</th>" : ""}<th>Cached est.${$("travelClass").value !== "economy" ? " (economy)" : ""}</th></tr></thead><tbody>` +
       data.results.map((r, i) => `<tr>
         <td>${i + 1}</td>
         <td class="num"><strong>${money(r.total, CUR)}</strong></td>
