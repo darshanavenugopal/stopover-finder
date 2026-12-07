@@ -32,8 +32,8 @@ class SearchRequest:
     currency: str = "USD"
     via: list[str] = field(default_factory=list)
     max_detour: float = 1.6
-    max_hubs: int = 15
-    live_budget: int = 20
+    max_hubs: int = 10
+    live_budget: int = 40
     check_single_ticket: bool = False
 
 
@@ -125,10 +125,18 @@ def best_pair(req: SearchRequest, opts1: list[dict], opts2: list[dict]):
 
 
 async def run_search(req: SearchRequest, cache, live, airports: dict) -> dict:
+    """`cache` gives a price per date for the shortlist; it may be `live` itself (Google Flights calendar)."""
     warnings: list[str] = []
     hubs = candidate_hubs(req, airports)
     if not hubs:
         return {"results": [], "estimates": [], "hubs": [], "warnings": ["No stopover cities fit. Try raising the detour limit or listing cities."], "stats": {}}
+    shared_quota = cache is live
+    if shared_quota:
+        max_cities = max(1, (req.live_budget - min(10, req.live_budget // 2)) // 2)
+        if len(hubs) > max_cities:
+            dropped = [h["code"] for h in hubs[max_cities:]]
+            hubs = hubs[:max_cities]
+            warnings.append(f"Search budget covers {max_cities} stopover cities; skipped {', '.join(dropped)}. Raise the budget to include them.")
 
     offsets = leg2_day_offsets(req)
     leg2_start = req.exit_start + timedelta(days=offsets.start)
@@ -143,10 +151,11 @@ async def run_search(req: SearchRequest, cache, live, airports: dict) -> dict:
     combos = rank_cached(req, leg1, leg2)
     no_data = [h["code"] for h in hubs if not (h["cached_leg1"] and h["cached_leg2"])]
     if no_data:
-        warnings.append(f"No cached prices for some legs via {', '.join(no_data)}; those cities were skipped.")
+        warnings.append(f"No prices found for some legs via {', '.join(no_data)}; those cities were skipped.")
 
     reserve = 3 if req.check_single_ticket else 0
-    selected, needed = select_for_live(req, combos, max(req.live_budget - reserve, 0))
+    remaining = req.live_budget - live.calls
+    selected, needed = select_for_live(req, combos, max(remaining - reserve, 0))
     needed = sorted(needed, key=lambda k: (k[0], k[1], k[2]))
     fetched = await asyncio.gather(*(live.one_way(o, d, day) for o, d, day in needed), return_exceptions=True)
     live_legs = {}
@@ -199,6 +208,6 @@ async def run_search(req: SearchRequest, cache, live, airports: dict) -> dict:
         "estimates": estimates,
         "hubs": hubs,
         "warnings": list(dict.fromkeys(warnings)),
-        "stats": {"cached_calls": cache.calls, "live_calls": live.calls,
+        "stats": {"cached_calls": 0 if shared_quota else cache.calls, "live_calls": live.calls,
                   "live_cache_hits": getattr(live, "cache_hits", 0), "combos_considered": len(combos)},
     }

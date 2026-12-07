@@ -31,8 +31,9 @@ class SearchBody(BaseModel):
     currency: str = "USD"
     via: list[str] = []
     max_detour: float = Field(1.6, ge=1.0, le=3.0)
-    max_hubs: int = Field(15, ge=1, le=40)
-    live_budget: int = Field(20, ge=0, le=200)
+    max_hubs: int = Field(10, ge=1, le=40)
+    live_budget: int = Field(40, ge=2, le=250)
+    shortlist_source: Literal["google", "travelpayouts"] = "google"
     check_single_ticket: bool = False
     demo: bool = False
     serpapi_key: str | None = None
@@ -88,15 +89,19 @@ async def search(body: SearchBody):
                         check_single_ticket=body.check_single_ticket)
 
     async with httpx.AsyncClient() as client:
+        use_tp = body.shortlist_source == "travelpayouts"
         if body.demo:
-            cache, live = DemoCache(AIRPORTS, req.currency), DemoLive(AIRPORTS, req.currency, req.travel_class)
+            live = DemoLive(AIRPORTS, req.currency, req.travel_class)
+            cache = DemoCache(AIRPORTS, req.currency) if use_tp else live
         else:
-            tp = body.travelpayouts_token or os.environ.get("TRAVELPAYOUTS_TOKEN")
             serp = body.serpapi_key or os.environ.get("SERPAPI_API_KEY")
-            if not tp or not serp:
-                raise HTTPException(400, "Add your SerpApi key and Travelpayouts token in Settings, or turn on demo data.")
-            cache = TravelpayoutsCache(tp, client, req.currency)
+            tp = body.travelpayouts_token or os.environ.get("TRAVELPAYOUTS_TOKEN")
+            if not serp:
+                raise HTTPException(400, "Add your SerpApi key in Settings, or turn on demo data.")
+            if use_tp and not tp:
+                raise HTTPException(400, "Add your Travelpayouts token in Settings, or shortlist with the Google Flights calendar.")
             live = SerpApiLive(serp, client, req.currency, req.travel_class, disk_cache)
+            cache = TravelpayoutsCache(tp, client, req.currency) if use_tp else live
         try:
             result = await run_search(req, cache, live, AIRPORTS)
         except ProviderError as e:

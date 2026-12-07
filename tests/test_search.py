@@ -68,6 +68,15 @@ def test_end_to_end_demo_respects_budget():
     out = asyncio.run(run_search(r, DemoCache(AIRPORTS, "USD"), DemoLive(AIRPORTS, "USD", "business"), AIRPORTS))
     assert out["results"]
     assert out["stats"]["live_calls"] <= 10
+
+
+def test_google_calendar_shortlist_shares_budget():
+    r = req(live_budget=30, max_hubs=20)
+    live = DemoLive(AIRPORTS, "USD", "economy")
+    out = asyncio.run(run_search(r, live, live, AIRPORTS))
+    assert len(out["hubs"]) == 10
+    assert out["results"]
+    assert out["stats"]["live_calls"] <= 30
     totals = [x["total"] for x in out["results"]]
     assert totals == sorted(totals)
     for x in out["results"]:

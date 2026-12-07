@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const store = window.localStorage;
-const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget"];
+const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource"];
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -71,11 +71,11 @@ function render(data) {
   if (data.demo) notice("Demo data: these prices and flights are made up.");
 
   const s = data.stats;
-  $("stats").textContent = `${data.results.length} live options · ${s.live_calls ?? 0} live searches used${s.live_cache_hits ? ` (+${s.live_cache_hits} reused from the last 6 h)` : ""} · ${s.combos_considered ?? 0} cached date/city combinations compared`;
+  $("stats").textContent = `${data.results.length} live options · ${s.live_calls ?? 0} SerpApi searches used${s.live_cache_hits ? ` (+${s.live_cache_hits} reused from the last 6 h)` : ""} · ${s.combos_considered ?? 0} date/city combinations compared`;
 
   if (data.results.length) {
     const single = data.results.some((r) => r.single_ticket);
-    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${single ? "<th>One ticket</th>" : ""}<th>Cached est.${$("travelClass").value !== "economy" ? " (economy)" : ""}</th></tr></thead><tbody>` +
+    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${single ? "<th>One ticket</th>" : ""}<th>Shortlist est.${$("shortlistSource").value === "travelpayouts" && $("travelClass").value !== "economy" ? " (economy)" : ""}</th></tr></thead><tbody>` +
       data.results.map((r, i) => `<tr>
         <td>${i + 1}</td>
         <td class="num"><strong>${money(r.total, CUR)}</strong></td>
@@ -87,7 +87,7 @@ function render(data) {
         <td class="num muted">${money(r.estimate, CUR)}</td>
       </tr>`).join("") + "</tbody>";
   } else {
-    $("results").innerHTML = `<tbody><tr><td class="muted">No live results. See the notes above and the cached estimates below.</td></tr></tbody>`;
+    $("results").innerHTML = `<tbody><tr><td class="muted">No live results. See the notes above and the shortlist below.</td></tr></tbody>`;
   }
   $("resultsCard").hidden = false;
 
@@ -98,7 +98,7 @@ function render(data) {
     $("estimatesCard").hidden = false;
   }
 
-  $("hubs").textContent = data.hubs.map((h) => `${h.code} (${h.detour}×${h.cached_leg1 && h.cached_leg2 ? "" : ", no cached data"})`).join(" · ");
+  $("hubs").textContent = data.hubs.map((h) => `${h.code} (${h.detour}×${h.cached_leg1 && h.cached_leg2 ? "" : ", no prices"})`).join(" · ");
   $("hubsCard").hidden = !data.hubs.length;
 }
 
@@ -114,11 +114,12 @@ async function search(ev) {
     travel_class: $("travelClass").value, currency: $("currency").value,
     via: $("via").value.split(/[,\s]+/).filter(Boolean),
     max_detour: Number($("maxDetour").value), max_hubs: Number($("maxHubs").value), live_budget: Number($("liveBudget").value),
+    shortlist_source: $("shortlistSource").value,
     check_single_ticket: $("singleTicket").checked, demo: $("demo").checked,
     serpapi_key: $("serpKey").value || null, travelpayouts_token: $("tpToken").value || null,
   };
   $("searchBtn").disabled = true;
-  $("status").textContent = "Searching… comparing cached prices, then checking the best options live (about 10–40 s).";
+  $("status").textContent = "Searching… pricing every date and city, then checking flight details for the best options (about 10–60 s).";
   const t0 = performance.now();
   try {
     const res = await fetch("api/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -139,8 +140,20 @@ async function search(ev) {
   }
 }
 
+function updateEstimate() {
+  const budget = Number($("liveBudget").value) || 0;
+  const google = $("shortlistSource").value === "google";
+  const via = $("via").value.split(/[,\s]+/).filter(Boolean).length;
+  const cities = via || Number($("maxHubs").value) || 0;
+  const maxCities = google ? Math.max(1, Math.floor((budget - Math.min(10, Math.floor(budget / 2))) / 2)) : cities;
+  const used = Math.min(cities, maxCities);
+  $("estimate").textContent = `Uses up to ${budget} SerpApi searches` + (google ? ` (${used * 2} for date prices across ${used} cities, the rest for flight details).` : ".");
+}
+
 async function init() {
   loadPrefs();
+  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs"]) $(id).addEventListener("input", updateEstimate);
+  updateEstimate();
   setupAutocomplete("origin", "originList");
   setupAutocomplete("destination", "destList");
   $("form").addEventListener("submit", search);

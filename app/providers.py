@@ -108,6 +108,8 @@ def parse_serpapi_option(o: dict) -> dict | None:
 class SerpApiLive:
     """Live Google Flights prices via SerpApi. Each uncached call uses one search from the SerpApi quota."""
 
+    uses_quota = True
+
     URL = "https://serpapi.com/search.json"
 
     def __init__(self, key: str, client: httpx.AsyncClient, currency: str, travel_class: str,
@@ -119,7 +121,7 @@ class SerpApiLive:
         self.calls = 0
         self.cache_hits = 0
 
-    async def _get(self, params: dict) -> dict:
+    async def _raw(self, params: dict) -> dict:
         params = {"engine": "google_flights", "hl": "en", "currency": self.currency,
                   "travel_class": self.travel_class, **params}
         cache_key = json.dumps(params, sort_keys=True)
@@ -129,20 +131,46 @@ class SerpApiLive:
         async with self.sem:
             self.calls += 1
             r = await self.client.get(self.URL, params={**params, "api_key": self.key}, timeout=60)
-        data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        try:
+            data = r.json()
+        except ValueError:
+            raise ProviderError(f"SerpApi HTTP {r.status_code}")
         err = data.get("error")
         if err and "hasn't returned any results" not in err:
             raise ProviderError(f"SerpApi: {err}")
         if r.status_code >= 400 and not err:
             raise ProviderError(f"SerpApi HTTP {r.status_code}")
-        result = {
+        keep = {k: data[k] for k in ("best_flights", "other_flights", "prices") if k in data}
+        keep["google_flights_url"] = (data.get("search_metadata") or {}).get("google_flights_url")
+        if self.cache:
+            self.cache.set(cache_key, keep)
+        return keep
+
+    async def _get(self, params: dict) -> dict:
+        data = await self._raw(params)
+        return {
             "options": [p for o in (data.get("best_flights") or []) + (data.get("other_flights") or [])
                         if (p := parse_serpapi_option(o))],
-            "url": (data.get("search_metadata") or {}).get("google_flights_url"),
+            "url": data.get("google_flights_url"),
         }
-        if self.cache:
-            self.cache.set(cache_key, result)
-        return result
+
+    async def daily_prices(self, origin: str, dest: str, start: date, end: date) -> dict[date, dict]:
+        """One-way price per departure date from the Google Flights calendar, in the selected cabin."""
+        params = {"engine": "google_flights_calendar", "type": 2, "departure_id": origin, "arrival_id": dest,
+                  "date_range_start": start.isoformat(), "date_range_end": end.isoformat()}
+        try:
+            data = await self._raw(params)
+        except ProviderError as e:
+            if "hasn't returned any results" in str(e):
+                return {}
+            raise
+        out = {}
+        for p in data.get("prices") or []:
+            if p.get("price") is not None and p.get("outbound_date"):
+                d = date.fromisoformat(p["outbound_date"])
+                if start <= d <= end:
+                    out[d] = {"price": float(p["price"])}
+        return out
 
     async def one_way(self, origin: str, dest: str, d: date) -> dict:
         return await self._get({"type": 2, "departure_id": origin, "arrival_id": dest, "outbound_date": d.isoformat()})
@@ -183,6 +211,7 @@ class DemoCache:
 
 
 class DemoLive:
+    uses_quota = True
     AIRLINES = ["Demo Air", "Sample Airways", "Fictional Lines", "Placeholder Jet"]
 
     def __init__(self, airports: dict, currency: str, travel_class: str):
@@ -208,6 +237,11 @@ class DemoLive:
                 "duration_min": dur,
             })
         return {"options": options, "url": None}
+
+    async def daily_prices(self, origin: str, dest: str, start: date, end: date) -> dict[date, dict]:
+        res = await self.cache.daily_prices(origin, dest, start, end)
+        self.calls += 1
+        return {d: {"price": round(v["price"] * self.mult, 0)} for d, v in res.items()}
 
     async def single_ticket(self, origin, hub, dest, d1, d2) -> dict:
         self.calls += 1
