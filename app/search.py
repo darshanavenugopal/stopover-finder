@@ -201,8 +201,13 @@ async def run_search(req: SearchRequest, cache, live, airports: dict) -> dict:
     if combos and not results:
         warnings.append("Live checks found no flights matching the stopover length. Try a wider stay range or a bigger live-search budget.")
 
+    per_hub, shortlist = Counter(), []
+    for c in combos:
+        if per_hub[c["hub"]] < 3:
+            per_hub[c["hub"]] += 1
+            shortlist.append(c)
     estimates = [{**c, "d1": c["d1"].isoformat(), "d2": c["d2"].isoformat(),
-                  "hub_name": airports[c["hub"]]["city_name"]} for c in combos[:25]]
+                  "hub_name": airports[c["hub"]]["city_name"]} for c in shortlist[:25]]
     return {
         "results": results[:20],
         "estimates": estimates,
