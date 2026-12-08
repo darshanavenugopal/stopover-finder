@@ -126,3 +126,38 @@ def test_quota_without_key(monkeypatch):
     monkeypatch.delenv("APP_PASSWORD", raising=False)
     r = TestClient(app).post("/api/quota", json={})
     assert r.status_code == 200 and r.json() is None
+
+
+def test_airline_filter():
+    import pytest
+    from fastapi import HTTPException
+    from app.main import airline_filter
+
+    assert airline_filter("any", ["AC"]) == {}
+    assert airline_filter("only", ["star alliance", "ek", "AC"]) == {"include_airlines": "STAR_ALLIANCE,EK,AC"}
+    assert airline_filter("exclude", ["oneworld"]) == {"exclude_airlines": "ONEWORLD"}
+    with pytest.raises(HTTPException):
+        airline_filter("only", ["Air Canada"])
+
+
+def test_parse_baggage():
+    from app.providers import parse_baggage
+
+    fee = parse_baggage([{"together": {"book_with": "American", "baggage_prices": ["1 free carry-on", "1st checked bag: 60"]}}])
+    assert fee["checked"] == "fee" and fee["fee"] == 60
+    assert parse_baggage([{"together": {"baggage_prices": ["1 free carry-on", "1 free checked bag"]}}])["checked"] == "included"
+    assert parse_baggage([{"together": {"baggage_prices": ["1 free carry-on"]}}])["checked"] == "not_listed"
+    assert parse_baggage([{"together": {"book_with": "X"}}])["checked"] == "unknown"
+
+
+def test_add_baggage_round_trip():
+    from app.search import ReturnRequest, add_baggage, run_round_trip
+
+    r = req(live_budget=20)
+    ret = ReturnRequest(start=r.exit_end + timedelta(days=8), end=r.exit_end + timedelta(days=12))
+    a, b, bags = (DemoLive(AIRPORTS, "USD", "economy") for _ in range(3))
+    out = asyncio.run(run_round_trip(r, ret, (a, a), (b, b), AIRPORTS))
+    asyncio.run(add_baggage(out["results"], bags, 3))
+    assert bags.calls <= 9
+    for row in out["results"][:3]:
+        assert all("bags" in leg for leg in (row["leg1"], row["leg2"], row["return"]["leg"]))

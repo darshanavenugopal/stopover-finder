@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -102,7 +103,28 @@ def parse_serpapi_option(o: dict) -> dict | None:
         "stops": len(flights) - 1,
         "via": [l.get("id") for l in o.get("layovers") or []],
         "duration_min": o.get("total_duration"),
+        "token": o.get("booking_token"),
     }
+
+
+def parse_baggage(booking_options: list[dict]) -> dict:
+    """Checked-bag allowance from Google Flights booking options; the first seller is usually the airline."""
+    for bo in booking_options or []:
+        part = bo.get("together") or bo.get("separate_tickets") or {}
+        parts = part if isinstance(part, list) else [part]
+        lines = [line for p in parts for line in (p.get("baggage_prices") or [])]
+        if not lines:
+            continue
+        checked = [line for line in lines if "checked" in line.lower()]
+        if not checked:
+            status, fee = "not_listed", None
+        elif any("free" in line.lower() or "included" in line.lower() for line in checked):
+            status, fee = "included", None
+        else:
+            m = re.search(r"(\d+(?:\.\d+)?)", checked[0].split(":")[-1])
+            status, fee = "fee", float(m.group(1)) if m else None
+        return {"checked": status, "fee": fee, "details": lines, "seller": parts[0].get("book_with")}
+    return {"checked": "unknown", "fee": None, "details": [], "seller": None}
 
 
 class SerpApiLive:
@@ -113,8 +135,9 @@ class SerpApiLive:
     URL = "https://serpapi.com/search.json"
 
     def __init__(self, key: str, client: httpx.AsyncClient, currency: str, travel_class: str,
-                 cache: DiskCache | None = None, concurrency: int = 4):
+                 cache: DiskCache | None = None, concurrency: int = 4, airline_filter: dict | None = None):
         self.key, self.client, self.currency = key, client, currency.upper()
+        self.airline_filter = airline_filter or {}
         self.travel_class = TRAVEL_CLASS_CODES[travel_class]
         self.cache = cache
         self.sem = asyncio.Semaphore(concurrency)
@@ -123,7 +146,7 @@ class SerpApiLive:
 
     async def _raw(self, params: dict) -> dict:
         params = {"engine": "google_flights", "hl": "en", "currency": self.currency,
-                  "travel_class": self.travel_class, **params}
+                  "travel_class": self.travel_class, **self.airline_filter, **params}
         cache_key = json.dumps(params, sort_keys=True)
         if self.cache and (hit := self.cache.get(cache_key)) is not None:
             self.cache_hits += 1
@@ -140,7 +163,7 @@ class SerpApiLive:
             raise ProviderError(f"SerpApi: {err}")
         if r.status_code >= 400 and not err:
             raise ProviderError(f"SerpApi HTTP {r.status_code}")
-        keep = {k: data[k] for k in ("best_flights", "other_flights", "prices") if k in data}
+        keep = {k: data[k] for k in ("best_flights", "other_flights", "prices", "booking_options") if k in data}
         keep["google_flights_url"] = (data.get("search_metadata") or {}).get("google_flights_url")
         if self.cache:
             self.cache.set(cache_key, keep)
@@ -174,6 +197,11 @@ class SerpApiLive:
 
     async def one_way(self, origin: str, dest: str, d: date) -> dict:
         return await self._get({"type": 2, "departure_id": origin, "arrival_id": dest, "outbound_date": d.isoformat()})
+
+    async def baggage(self, leg: dict) -> dict:
+        data = await self._raw({"type": 2, "departure_id": leg["from"], "arrival_id": leg["to"],
+                                "outbound_date": leg["depart"][:10], "booking_token": leg["token"]})
+        return parse_baggage(data.get("booking_options"))
 
     async def single_ticket(self, origin: str, hub: str, dest: str, d1: date, d2: date) -> dict:
         legs = [{"departure_id": origin, "arrival_id": hub, "date": d1.isoformat()},
@@ -234,7 +262,7 @@ class DemoLive:
                 "price": round(base * (0.85 + 0.5 * r), 0), "depart": dep.strftime("%Y-%m-%d %H:%M"),
                 "arrive": (dep + timedelta(minutes=dur)).strftime("%Y-%m-%d %H:%M"), "from": origin, "to": dest,
                 "airlines": [self.AIRLINES[i % 4]], "flight_numbers": [f"DM {100 + i}"], "stops": i % 3, "via": [],
-                "duration_min": dur,
+                "duration_min": dur, "token": f"demo-{origin}-{dest}-{d}-{i}",
             })
         return {"options": options, "url": None}
 
@@ -242,6 +270,15 @@ class DemoLive:
         res = await self.cache.daily_prices(origin, dest, start, end)
         self.calls += 1
         return {d: {"price": round(v["price"] * self.mult, 0)} for d, v in res.items()}
+
+    async def baggage(self, leg: dict) -> dict:
+        self.calls += 1
+        r = _rand(leg["token"], "bag")
+        if r < 0.4:
+            return {"checked": "included", "fee": None, "details": ["1 free carry-on", "1 free checked bag"], "seller": leg["airlines"][0]}
+        if r < 0.8:
+            return {"checked": "fee", "fee": 35.0, "details": ["1 free carry-on", "1st checked bag: 35"], "seller": leg["airlines"][0]}
+        return {"checked": "not_listed", "fee": None, "details": ["1 free carry-on"], "seller": leg["airlines"][0]}
 
     async def single_ticket(self, origin, hub, dest, d1, d2) -> dict:
         self.calls += 1

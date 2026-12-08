@@ -289,3 +289,29 @@ async def run_round_trip(req: SearchRequest, ret: ReturnRequest, out_providers: 
     stats["cached_calls"] += 0 if ret_cache is ret_live else ret_cache.calls
     return {"results": results[:20], "estimates": out["estimates"], "return_estimates": return_estimates,
             "hubs": out["hubs"], "return_hubs": return_hubs, "warnings": list(dict.fromkeys(warnings)), "stats": stats}
+
+
+def trip_legs(row: dict) -> list[dict]:
+    legs = [row["leg1"], row["leg2"]]
+    back = row.get("return")
+    if back:
+        legs += [back["leg"]] if back["kind"] == "plain" else [back["leg1"], back["leg2"]]
+    return legs
+
+
+async def add_baggage(rows: list[dict], live, top_n: int) -> list[str]:
+    """Adds `bags` to each leg of the top rows: one booking-options search per distinct flight."""
+    legs = {l["token"]: l for row in rows[:top_n] for l in trip_legs(row) if l.get("token")}
+    found = await asyncio.gather(*(live.baggage(l) for l in legs.values()), return_exceptions=True)
+    warnings = []
+    by_token = {}
+    for token, res in zip(legs, found):
+        if isinstance(res, Exception):
+            warnings.append(f"Baggage check failed: {res}")
+            res = {"checked": "unknown", "fee": None, "details": [], "seller": None}
+        by_token[token] = res
+    for row in rows[:top_n]:
+        for l in trip_legs(row):
+            if l.get("token") in by_token:
+                l["bags"] = by_token[l["token"]]
+    return warnings

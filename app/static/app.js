@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const store = window.localStorage;
-const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource", "tripType", "returnStayMin", "returnStayMax", "returnStayUnit", "returnVia"];
+const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource", "tripType", "returnStayMin", "returnStayMax", "returnStayUnit", "returnVia", "airlineMode", "airlines", "baggageTop"];
 const codes = (v) => v.split(/[,\s]+/).filter(Boolean);
 
 function esc(s) {
@@ -71,11 +71,20 @@ function notice(text, kind = "") {
   $("warnings").insertAdjacentHTML("beforeend", `<div class="notice ${kind}">${esc(text)}</div>`);
 }
 
+function bagText(b) {
+  if (!b) return "";
+  const title = esc((b.details || []).join(" · ") + (b.seller ? ` (sold by ${b.seller})` : ""));
+  if (b.checked === "included") return ` · <span class="bag-included" title="${title}">checked bag included</span>`;
+  if (b.checked === "fee") return ` · <span class="bag-fee" title="${title}">checked bag ${b.fee != null ? money(b.fee, CUR) : "extra"}</span>`;
+  if (b.checked === "not_listed") return ` · <span title="${title}">checked bag not listed (likely extra)</span>`;
+  return " · checked bag: unknown";
+}
+
 function legCell(leg, date, url) {
   const stops = leg.stops === 0 ? "nonstop" : `${leg.stops} stop${leg.stops > 1 ? "s" : ""}${leg.via.length ? " via " + leg.via.join(", ") : ""}`;
   const link = url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Google Flights</a>` : "";
   return `${esc(fmtDate(date))} <span class="mono">${esc(fmtTime(leg.depart))}→${esc(fmtTime(leg.arrive))}</span>${leg.arrive.slice(0, 10) !== leg.depart.slice(0, 10) ? " <small style='display:inline'>+1</small>" : ""}
-    <small>${esc(leg.from)}→${esc(leg.to)} · ${esc(leg.airlines.join(", "))} · ${esc(stops)} · ${money(leg.price, CUR)}${link}</small>`;
+    <small>${esc(leg.from)}→${esc(leg.to)} · ${esc(leg.airlines.join(", "))} · ${esc(stops)} · ${money(leg.price, CUR)}${bagText(leg.bags)}${link}</small>`;
 }
 
 let CUR = "USD";
@@ -154,6 +163,8 @@ async function search(ev) {
     return_end: $("tripType").value === "one_way" ? null : $("returnEnd").value,
     return_stay_min: Number($("returnStayMin").value), return_stay_max: Number($("returnStayMax").value),
     return_stay_unit: $("returnStayUnit").value, return_via: codes($("returnVia").value),
+    airline_mode: $("airlineMode").value, airlines: $("airlines").value.split(",").map((x) => x.trim()).filter(Boolean),
+    baggage_top: Number($("baggageTop").value),
     max_detour: Number($("maxDetour").value), max_hubs: Number($("maxHubs").value), live_budget: Number($("liveBudget").value),
     shortlist_source: $("shortlistSource").value,
     check_single_ticket: $("singleTicket").checked, demo: $("demo").checked,
@@ -188,7 +199,12 @@ function runBudget() {
   const budget = Number($("liveBudget").value) || 0;
   const google = $("shortlistSource").value === "google";
   const trip = $("tripType").value;
-  return trip === "one_way" ? budget : trip === "round_trip" ? budget + (google ? 4 : 3) : budget * 2;
+  return (trip === "one_way" ? budget : trip === "round_trip" ? budget + (google ? 4 : 3) : budget * 2) + baggageCalls();
+}
+
+function baggageCalls() {
+  const legs = { one_way: 2, round_trip: 3, round_trip_stopover: 4 }[$("tripType").value];
+  return (Number($("baggageTop").value) || 0) * legs;
 }
 
 function updateEstimate() {
@@ -202,6 +218,8 @@ function updateEstimate() {
   if (trip === "one_way") $("estimate").textContent = `Uses up to ${budget} SerpApi searches${detail}.`;
   else if (trip === "round_trip") $("estimate").textContent = `Uses up to ${budget + (google ? 4 : 3)} SerpApi searches: ${budget} outbound${detail}, ${google ? 4 : 3} for the return.`;
   else $("estimate").textContent = `Uses up to ${budget * 2} SerpApi searches: ${budget} each way (${out} outbound and ${back} return stopover cities).`;
+  const bags = baggageCalls();
+  if (bags) $("estimate").textContent += ` Plus up to ${bags} for baggage.`;
   renderQuota();
 }
 
@@ -234,7 +252,7 @@ async function loadQuota() {
 
 async function init() {
   loadPrefs();
-  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs", "tripType", "returnVia", "demo"]) $(id).addEventListener("input", updateEstimate);
+  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs", "tripType", "returnVia", "demo", "baggageTop"]) $(id).addEventListener("input", updateEstimate);
   $("tripType").addEventListener("change", () => { updateTripType(); updateEstimate(); });
   updateTripType();
   updateEstimate();

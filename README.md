@@ -13,6 +13,10 @@ You enter From, To, a date range to leave in, the stopover length (nights or hou
 
 **Round trips:** pick a trip type of *plain return* (B → A in a return date range; about 4 extra SerpApi searches) or *stopover both ways* (B → D → A with its own stopover length and cities; uses the search budget once per direction). Outbound and return are searched separately and paired so the return leaves at least 6 h after you land at B; results rank the cheapest whole-trip total. The single-ticket check is one-way only.
 
+**Airlines:** choose *Only these* or *Exclude these* and list 2-letter airline codes (AC, BA) or alliances (Star Alliance, oneworld, SkyTeam). Google Flights applies the filter to every search, so it costs nothing extra. The Travelpayouts shortlist ignores it.
+
+**Baggage:** under More options, check the checked-bag allowance for the top 3 or 5 results. Each distinct flight costs one extra SerpApi search (shown in the quota line). It reads the first seller's baggage note on Google Flights, usually the airline: *included*, a fee (e.g. $60), *not listed* (usually means extra), or *unknown*. Hover the note for the full text. It depends on the fare and seller, so confirm before booking.
+
 A stopover trip is two independent one-way legs, so adding more stopover lengths doesn't add API calls.
 
 ## Keys (free)
@@ -73,7 +77,7 @@ Tests: `pip install pytest && python -m pytest`
 
 - Travelpayouts cached prices can be days old, are mostly Economy, and have few prices for many long-haul routes (especially from North America); the Google calendar is the default for this reason.
 - Separate tickets: if leg 1 is delayed, leg 2 isn't protected. Longer stopovers lower the risk.
-- Visas, baggage and hotel costs at the stopover aren't included.
+- Visas, baggage fees and hotel costs at the stopover aren't added to the totals.
 - Cities or dates with no prices are skipped (listed under "Stopover cities tried").
 - Airline stopover programmes (Icelandair, TAP, Turkish, etc.) sometimes only show on the airline's site; the single-ticket check partly covers them.
 

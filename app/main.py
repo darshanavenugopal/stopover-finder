@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import re
 import secrets
 from datetime import date
 from pathlib import Path
@@ -13,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .providers import DemoCache, DemoLive, DiskCache, ProviderError, SerpApiLive, TravelpayoutsCache
-from .search import DEFAULT_HUBS, ReturnRequest, SearchRequest, run_round_trip, run_search
+from .search import DEFAULT_HUBS, ReturnRequest, SearchRequest, add_baggage, run_round_trip, run_search
 
 ROOT = Path(__file__).resolve().parent.parent
 AIRPORTS = {a["code"]: a for a in json.loads((ROOT / "data" / "airports.json").read_text())}
@@ -59,6 +60,9 @@ class SearchBody(BaseModel):
     return_stay_max: float = Field(0, ge=0)
     return_stay_unit: Literal["nights", "hours"] = "nights"
     return_via: list[str] = []
+    airline_mode: Literal["any", "only", "exclude"] = "any"
+    airlines: list[str] = []
+    baggage_top: int = Field(0, ge=0, le=10)
     check_single_ticket: bool = False
     demo: bool = False
     serpapi_key: str | None = None
@@ -120,6 +124,25 @@ def airports(q: str = ""):
     return (exact + rest)[:12]
 
 
+ALLIANCES = {"STAR ALLIANCE": "STAR_ALLIANCE", "STAR_ALLIANCE": "STAR_ALLIANCE", "STAR": "STAR_ALLIANCE",
+             "ONEWORLD": "ONEWORLD", "ONE WORLD": "ONEWORLD", "SKYTEAM": "SKYTEAM", "SKY TEAM": "SKYTEAM"}
+
+
+def airline_filter(mode: str, items: list[str]) -> dict:
+    codes = []
+    for raw in items:
+        code = re.sub(r"\s+", " ", raw.strip().upper().replace("-", " "))
+        if not code:
+            continue
+        code = ALLIANCES.get(code, code)
+        if not re.fullmatch(r"[A-Z0-9]{2}|STAR_ALLIANCE|ONEWORLD|SKYTEAM", code):
+            raise HTTPException(400, f"Unknown airline \"{raw.strip()}\". Use 2-letter codes (AC, BA) or Star Alliance, oneworld, SkyTeam.")
+        codes.append(code)
+    if mode == "any" or not codes:
+        return {}
+    return {"include_airlines" if mode == "only" else "exclude_airlines": ",".join(dict.fromkeys(codes))}
+
+
 def check_stay(stay_min: float, stay_max: float, unit: str, label: str = ""):
     if stay_max < stay_min:
         raise HTTPException(400, f"Maximum {label}stay is shorter than minimum {label}stay.")
@@ -144,6 +167,7 @@ async def search(body: SearchBody):
     if (body.exit_end - body.exit_start).days > 30:
         raise HTTPException(400, "Keep the exit date range to 31 days or less.")
     check_stay(body.stay_min, body.stay_max, body.stay_unit)
+    filt = airline_filter(body.airline_mode, body.airlines)
     ret = None
     if body.trip_type != "one_way":
         if not body.return_start or not body.return_end:
@@ -184,7 +208,7 @@ async def search(body: SearchBody):
             if body.demo:
                 live = DemoLive(AIRPORTS, req.currency, req.travel_class)
                 return (DemoCache(AIRPORTS, req.currency) if use_tp else live), live
-            live = SerpApiLive(serp, client, req.currency, req.travel_class, disk_cache)
+            live = SerpApiLive(serp, client, req.currency, req.travel_class, disk_cache, airline_filter=filt)
             return (TravelpayoutsCache(tp, client, req.currency) if use_tp else live), live
 
         try:
@@ -192,8 +216,17 @@ async def search(body: SearchBody):
                 result = await run_round_trip(req, ret, providers(), providers(), AIRPORTS)
             else:
                 result = await run_search(req, *providers(), AIRPORTS)
+            if body.baggage_top and result["results"]:
+                bag_live = providers()[1]
+                result["warnings"] += await add_baggage(result["results"], bag_live, body.baggage_top)
+                result["stats"]["live_calls"] = result["stats"].get("live_calls", 0) + bag_live.calls
+                result["stats"]["live_cache_hits"] = result["stats"].get("live_cache_hits", 0) + getattr(bag_live, "cache_hits", 0)
         except ProviderError as e:
             raise HTTPException(502, str(e))
+    if filt and body.demo:
+        result["warnings"].append("Demo data ignores the airline filter.")
+    elif filt and use_tp:
+        result["warnings"].append("The Travelpayouts shortlist ignores the airline filter; the live flight checks apply it.")
     result["demo"] = body.demo
     result["trip_type"] = body.trip_type
     return result

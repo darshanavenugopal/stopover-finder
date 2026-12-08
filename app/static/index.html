@@ -63,6 +63,16 @@
             <option value="business">Business</option>
           </select></label>
       </div>
+      <div class="grid">
+        <label>Airlines
+          <select id="airlineMode">
+            <option value="any">Any airline</option>
+            <option value="only">Only these</option>
+            <option value="exclude">Exclude these</option>
+          </select></label>
+        <label class="wide">Airlines or alliances <span class="muted">(comma-separated: 2-letter codes like AC, BA, or Star Alliance, oneworld, SkyTeam)</span>
+          <input id="airlines" placeholder="e.g. Star Alliance, EK" autocomplete="off"></label>
+      </div>
       <label>Stopover cities <span class="muted">(optional, comma-separated airport codes; leave empty to suggest hubs on the way)</span>
         <input id="via" placeholder="e.g. KEF, LHR, IST, DOH" autocomplete="off"></label>
     </fieldset>
@@ -101,6 +111,9 @@
             <option value="travelpayouts">Travelpayouts cache (free, sparse)</option>
           </select></label>
       </div>
+      <label class="check">Check the checked-bag allowance for the top
+        <select id="baggageTop"><option value="0">0 (off)</option><option value="3">3</option><option value="5">5</option></select> results
+        <span class="muted">(about 1 search per flight)</span></label>
       <label class="check" id="singleTicketRow"><input id="singleTicket" type="checkbox"> Also price the top 3 as a single multi-city ticket (uses 3 more live searches)</label>
     </details>
 
