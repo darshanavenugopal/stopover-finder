@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .providers import DemoCache, DemoLive, DiskCache, ProviderError, SerpApiLive, TravelpayoutsCache
-from .search import DEFAULT_HUBS, SearchRequest, run_search
+from .search import DEFAULT_HUBS, ReturnRequest, SearchRequest, run_round_trip, run_search
 
 ROOT = Path(__file__).resolve().parent.parent
 AIRPORTS = {a["code"]: a for a in json.loads((ROOT / "data" / "airports.json").read_text())}
@@ -52,6 +52,13 @@ class SearchBody(BaseModel):
     max_hubs: int = Field(10, ge=1, le=40)
     live_budget: int = Field(40, ge=2, le=250)
     shortlist_source: Literal["google", "travelpayouts"] = "google"
+    trip_type: Literal["one_way", "round_trip", "round_trip_stopover"] = "one_way"
+    return_start: date | None = None
+    return_end: date | None = None
+    return_stay_min: float = Field(0, ge=0)
+    return_stay_max: float = Field(0, ge=0)
+    return_stay_unit: Literal["nights", "hours"] = "nights"
+    return_via: list[str] = []
     check_single_ticket: bool = False
     demo: bool = False
     serpapi_key: str | None = None
@@ -84,6 +91,14 @@ def airports(q: str = ""):
     return (exact + rest)[:12]
 
 
+def check_stay(stay_min: float, stay_max: float, unit: str, label: str = ""):
+    if stay_max < stay_min:
+        raise HTTPException(400, f"Maximum {label}stay is shorter than minimum {label}stay.")
+    limit = 30 if unit == "nights" else 96
+    if stay_max > limit:
+        raise HTTPException(400, f"Maximum {label}stay is limited to {limit} {unit}.")
+
+
 @app.post("/api/search")
 async def search(body: SearchBody):
     origin, dest = body.origin.strip().upper(), body.destination.strip().upper()
@@ -99,11 +114,27 @@ async def search(body: SearchBody):
         raise HTTPException(400, "The exit date range is in the past.")
     if (body.exit_end - body.exit_start).days > 30:
         raise HTTPException(400, "Keep the exit date range to 31 days or less.")
-    if body.stay_max < body.stay_min:
-        raise HTTPException(400, "Maximum stay is shorter than minimum stay.")
-    limit = 30 if body.stay_unit == "nights" else 96
-    if body.stay_max > limit:
-        raise HTTPException(400, f"Maximum stay is limited to {limit} {body.stay_unit}.")
+    check_stay(body.stay_min, body.stay_max, body.stay_unit)
+    ret = None
+    if body.trip_type != "one_way":
+        if not body.return_start or not body.return_end:
+            raise HTTPException(400, "Pick the return date range.")
+        if body.return_end < body.return_start:
+            raise HTTPException(400, "The return date range ends before it starts.")
+        if body.return_start < body.exit_start:
+            raise HTTPException(400, "The return dates start before the exit dates.")
+        if (body.return_end - body.return_start).days > 30:
+            raise HTTPException(400, "Keep the return date range to 31 days or less.")
+        return_via = [v.strip().upper() for v in body.return_via if v.strip()]
+        for code in return_via:
+            if code not in AIRPORTS:
+                raise HTTPException(400, f"Unknown airport code: {code}")
+        stopover = body.trip_type == "round_trip_stopover"
+        if stopover:
+            check_stay(body.return_stay_min, body.return_stay_max, body.return_stay_unit, "return ")
+        ret = ReturnRequest(start=body.return_start, end=body.return_end, stopover=stopover,
+                            stay_min=body.return_stay_min, stay_max=body.return_stay_max,
+                            stay_unit=body.return_stay_unit, via=return_via)
 
     req = SearchRequest(origin=origin, destination=dest, exit_start=body.exit_start, exit_end=body.exit_end,
                         stay_min=body.stay_min, stay_max=body.stay_max, stay_unit=body.stay_unit,
@@ -113,23 +144,29 @@ async def search(body: SearchBody):
 
     async with httpx.AsyncClient() as client:
         use_tp = body.shortlist_source == "travelpayouts"
-        if body.demo:
-            live = DemoLive(AIRPORTS, req.currency, req.travel_class)
-            cache = DemoCache(AIRPORTS, req.currency) if use_tp else live
-        else:
-            serp = body.serpapi_key or os.environ.get("SERPAPI_API_KEY")
-            tp = body.travelpayouts_token or os.environ.get("TRAVELPAYOUTS_TOKEN")
-            if not serp:
-                raise HTTPException(400, "Add your SerpApi key in Settings, or turn on demo data.")
-            if use_tp and not tp:
-                raise HTTPException(400, "Add your Travelpayouts token in Settings, or shortlist with the Google Flights calendar.")
+        serp = body.serpapi_key or os.environ.get("SERPAPI_API_KEY")
+        tp = body.travelpayouts_token or os.environ.get("TRAVELPAYOUTS_TOKEN")
+        if not body.demo and not serp:
+            raise HTTPException(400, "Add your SerpApi key in Settings, or turn on demo data.")
+        if not body.demo and use_tp and not tp:
+            raise HTTPException(400, "Add your Travelpayouts token in Settings, or shortlist with the Google Flights calendar.")
+
+        def providers():
+            if body.demo:
+                live = DemoLive(AIRPORTS, req.currency, req.travel_class)
+                return (DemoCache(AIRPORTS, req.currency) if use_tp else live), live
             live = SerpApiLive(serp, client, req.currency, req.travel_class, disk_cache)
-            cache = TravelpayoutsCache(tp, client, req.currency) if use_tp else live
+            return (TravelpayoutsCache(tp, client, req.currency) if use_tp else live), live
+
         try:
-            result = await run_search(req, cache, live, AIRPORTS)
+            if ret:
+                result = await run_round_trip(req, ret, providers(), providers(), AIRPORTS)
+            else:
+                result = await run_search(req, *providers(), AIRPORTS)
         except ProviderError as e:
             raise HTTPException(502, str(e))
     result["demo"] = body.demo
+    result["trip_type"] = body.trip_type
     return result
 
 

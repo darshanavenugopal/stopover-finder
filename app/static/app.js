@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const store = window.localStorage;
-const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource"];
+const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource", "tripType", "returnStayMin", "returnStayMax", "returnStayUnit", "returnVia"];
+const codes = (v) => v.split(/[,\s]+/).filter(Boolean);
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -43,12 +44,26 @@ function loadPrefs() {
   $("exitStart").min = plus(0);
   $("exitStart").value = store.getItem("sf.exitStart") >= plus(0) ? store.getItem("sf.exitStart") : plus(30);
   $("exitEnd").value = store.getItem("sf.exitEnd") >= $("exitStart").value ? store.getItem("sf.exitEnd") : plus(37);
+  $("returnStart").value = store.getItem("sf.returnStart") >= $("exitStart").value ? store.getItem("sf.returnStart") : plus(44);
+  $("returnEnd").value = store.getItem("sf.returnEnd") >= $("returnStart").value ? store.getItem("sf.returnEnd") : plus(51);
+}
+
+function updateTripType() {
+  const t = $("tripType").value;
+  $("returnBox").hidden = t === "one_way";
+  $("returnStopover").hidden = t !== "round_trip_stopover";
+  $("returnStart").required = $("returnEnd").required = t !== "one_way";
+  $("outLegend").textContent = t === "one_way" ? "Stopover" : "Outbound stopover";
+  $("singleTicketRow").hidden = t !== "one_way";
+  $("searchBtn").textContent = t === "one_way" ? "Find cheapest stopover" : "Find cheapest round trip";
 }
 
 function savePrefs() {
   for (const f of FIELDS) store.setItem("sf." + f, $(f).value);
   store.setItem("sf.exitStart", $("exitStart").value);
   store.setItem("sf.exitEnd", $("exitEnd").value);
+  store.setItem("sf.returnStart", $("returnStart").value);
+  store.setItem("sf.returnEnd", $("returnEnd").value);
   store.setItem("sf.singleTicket", $("singleTicket").checked ? "1" : "0");
 }
 
@@ -65,6 +80,18 @@ function legCell(leg, date, url) {
 
 let CUR = "USD";
 
+function returnCell(r) {
+  if (r.kind === "plain") return legCell(r.leg, r.d, r.url);
+  return `<strong>${esc(r.hub_name)}</strong> <span class="mono">${esc(r.hub)}</span> · ${esc(r.stay)}
+    <div>${legCell(r.leg1, r.d1, r.leg1_url)}</div><div>${legCell(r.leg2, r.d2, r.leg2_url)}</div>`;
+}
+
+function estimatesTable(rows) {
+  return `<thead><tr><th>Estimate</th><th>Stopover</th><th>Leg 1 date</th><th>Leg 2 date</th><th>Leg 1</th><th>Leg 2</th></tr></thead><tbody>` +
+    rows.map((e) => `<tr><td class="num">${money(e.estimate, CUR)}</td><td>${esc(e.hub_name)} <span class="mono">${esc(e.hub)}</span></td>
+      <td>${esc(fmtDate(e.d1))}</td><td>${esc(fmtDate(e.d2))}</td><td class="num">${money(e.price1, CUR)}</td><td class="num">${money(e.price2, CUR)}</td></tr>`).join("") + "</tbody>";
+}
+
 function render(data) {
   CUR = $("currency").value;
   for (const w of data.warnings) notice(w);
@@ -75,14 +102,16 @@ function render(data) {
 
   if (data.results.length) {
     const single = data.results.some((r) => r.single_ticket);
-    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${single ? "<th>One ticket</th>" : ""}<th>Shortlist est.${$("shortlistSource").value === "travelpayouts" && $("travelClass").value !== "economy" ? " (economy)" : ""}</th></tr></thead><tbody>` +
+    const round = data.trip_type !== "one_way";
+    $("results").innerHTML = `<thead><tr><th>#</th><th>Total</th><th>Stopover</th><th>Leg 1</th><th>Stay</th><th>Leg 2</th>${round ? "<th>Return</th>" : ""}${single ? "<th>One ticket</th>" : ""}<th>${round ? "Outbound shortlist est." : "Shortlist est."}${$("shortlistSource").value === "travelpayouts" && $("travelClass").value !== "economy" ? " (economy)" : ""}</th></tr></thead><tbody>` +
       data.results.map((r, i) => `<tr>
         <td>${i + 1}</td>
-        <td class="num"><strong>${money(r.total, CUR)}</strong></td>
+        <td class="num"><strong>${money(r.total, CUR)}</strong>${round ? `<small>out ${money(r.outbound_total, CUR)}<br>back ${money(r.return.total, CUR)}</small>` : ""}</td>
         <td><strong>${esc(r.hub_name)}</strong> <span class="mono">${esc(r.hub)}</span></td>
         <td>${legCell(r.leg1, r.d1, r.leg1_url)}</td>
         <td>${esc(r.stay)}</td>
         <td>${legCell(r.leg2, r.d2, r.leg2_url)}</td>
+        ${round ? `<td>${returnCell(r.return)}</td>` : ""}
         ${single ? `<td class="num">${r.single_ticket ? (r.single_ticket.url ? `<a href="${esc(r.single_ticket.url)}" target="_blank" rel="noopener">${money(r.single_ticket.price, CUR)}</a>` : money(r.single_ticket.price, CUR)) : ""}</td>` : ""}
         <td class="num muted">${money(r.estimate, CUR)}</td>
       </tr>`).join("") + "</tbody>";
@@ -92,13 +121,20 @@ function render(data) {
   $("resultsCard").hidden = false;
 
   if (data.estimates.length) {
-    $("estimates").innerHTML = `<thead><tr><th>Estimate</th><th>Stopover</th><th>Leg 1 date</th><th>Leg 2 date</th><th>Leg 1</th><th>Leg 2</th></tr></thead><tbody>` +
-      data.estimates.map((e) => `<tr><td class="num">${money(e.estimate, CUR)}</td><td>${esc(e.hub_name)} <span class="mono">${esc(e.hub)}</span></td>
-        <td>${esc(fmtDate(e.d1))}</td><td>${esc(fmtDate(e.d2))}</td><td class="num">${money(e.price1, CUR)}</td><td class="num">${money(e.price2, CUR)}</td></tr>`).join("") + "</tbody>";
+    $("estimates").innerHTML = estimatesTable(data.estimates);
     $("estimatesCard").hidden = false;
   }
+  const back = data.return_estimates || [];
+  if (back.length) {
+    $("returnEstimates").innerHTML = back[0].hub ? estimatesTable(back) :
+      `<thead><tr><th>Estimate</th><th>Date</th></tr></thead><tbody>` +
+      back.map((e) => `<tr><td class="num">${money(e.estimate, CUR)}</td><td>${esc(fmtDate(e.d))}</td></tr>`).join("") + "</tbody>";
+    $("returnEstimatesCard").hidden = false;
+  }
 
-  $("hubs").textContent = data.hubs.map((h) => `${h.code} (${h.detour}×${h.cached_leg1 && h.cached_leg2 ? "" : ", no prices"})`).join(" · ");
+  const hubList = (hs) => hs.map((h) => `${h.code} (${h.detour}×${h.cached_leg1 && h.cached_leg2 ? "" : ", no prices"})`).join(" · ");
+  const rh = data.return_hubs || [];
+  $("hubs").textContent = (rh.length ? "Outbound: " : "") + hubList(data.hubs) + (rh.length ? "  —  Return: " + hubList(rh) : "");
   $("hubsCard").hidden = !data.hubs.length;
 }
 
@@ -106,13 +142,18 @@ async function search(ev) {
   ev.preventDefault();
   savePrefs();
   $("warnings").innerHTML = "";
-  for (const id of ["resultsCard", "estimatesCard", "hubsCard"]) $(id).hidden = true;
+  for (const id of ["resultsCard", "estimatesCard", "returnEstimatesCard", "hubsCard"]) $(id).hidden = true;
   const body = {
     origin: $("origin").value, destination: $("destination").value,
     exit_start: $("exitStart").value, exit_end: $("exitEnd").value,
     stay_min: Number($("stayMin").value), stay_max: Number($("stayMax").value), stay_unit: $("stayUnit").value,
     travel_class: $("travelClass").value, currency: $("currency").value,
-    via: $("via").value.split(/[,\s]+/).filter(Boolean),
+    via: codes($("via").value),
+    trip_type: $("tripType").value,
+    return_start: $("tripType").value === "one_way" ? null : $("returnStart").value,
+    return_end: $("tripType").value === "one_way" ? null : $("returnEnd").value,
+    return_stay_min: Number($("returnStayMin").value), return_stay_max: Number($("returnStayMax").value),
+    return_stay_unit: $("returnStayUnit").value, return_via: codes($("returnVia").value),
     max_detour: Number($("maxDetour").value), max_hubs: Number($("maxHubs").value), live_budget: Number($("liveBudget").value),
     shortlist_source: $("shortlistSource").value,
     check_single_ticket: $("singleTicket").checked, demo: $("demo").checked,
@@ -143,16 +184,21 @@ async function search(ev) {
 function updateEstimate() {
   const budget = Number($("liveBudget").value) || 0;
   const google = $("shortlistSource").value === "google";
-  const via = $("via").value.split(/[,\s]+/).filter(Boolean).length;
-  const cities = via || Number($("maxHubs").value) || 0;
-  const maxCities = google ? Math.max(1, Math.floor((budget - Math.min(10, Math.floor(budget / 2))) / 2)) : cities;
-  const used = Math.min(cities, maxCities);
-  $("estimate").textContent = `Uses up to ${budget} SerpApi searches` + (google ? ` (${used * 2} for date prices across ${used} cities, the rest for flight details).` : ".");
+  const trip = $("tripType").value;
+  const maxCities = (n) => google ? Math.min(n, Math.max(1, Math.floor((budget - Math.min(10, Math.floor(budget / 2))) / 2))) : n;
+  const out = maxCities(codes($("via").value).length || Number($("maxHubs").value) || 0);
+  const back = maxCities(codes($("returnVia").value).length || Number($("maxHubs").value) || 0);
+  const detail = google ? ` (${out * 2} for date prices across ${out} cities, the rest for flight details)` : "";
+  if (trip === "one_way") $("estimate").textContent = `Uses up to ${budget} SerpApi searches${detail}.`;
+  else if (trip === "round_trip") $("estimate").textContent = `Uses up to ${budget + (google ? 4 : 3)} SerpApi searches: ${budget} outbound${detail}, ${google ? 4 : 3} for the return.`;
+  else $("estimate").textContent = `Uses up to ${budget * 2} SerpApi searches: ${budget} each way (${out} outbound and ${back} return stopover cities).`;
 }
 
 async function init() {
   loadPrefs();
-  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs"]) $(id).addEventListener("input", updateEstimate);
+  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs", "tripType", "returnVia"]) $(id).addEventListener("input", updateEstimate);
+  $("tripType").addEventListener("change", () => { updateTripType(); updateEstimate(); });
+  updateTripType();
   updateEstimate();
   setupAutocomplete("origin", "originList");
   setupAutocomplete("destination", "destList");

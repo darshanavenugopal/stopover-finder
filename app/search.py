@@ -1,7 +1,7 @@
 import asyncio
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 DEFAULT_HUBS = [
@@ -35,6 +35,20 @@ class SearchRequest:
     max_hubs: int = 10
     live_budget: int = 40
     check_single_ticket: bool = False
+
+
+@dataclass
+class ReturnRequest:
+    start: date
+    end: date
+    stopover: bool = False
+    stay_min: float = 0
+    stay_max: float = 0
+    stay_unit: str = "nights"
+    via: list[str] = field(default_factory=list)
+
+
+MIN_TURNAROUND = timedelta(hours=6)
 
 
 def candidate_hubs(req: SearchRequest, airports: dict) -> list[dict]:
@@ -216,3 +230,62 @@ async def run_search(req: SearchRequest, cache, live, airports: dict) -> dict:
         "stats": {"cached_calls": 0 if shared_quota else cache.calls, "live_calls": live.calls,
                   "live_cache_hits": getattr(live, "cache_hits", 0), "combos_considered": len(combos)},
     }
+
+
+async def run_plain_return(origin: str, dest: str, start: date, end: date, cache, live, detail_calls: int = 3) -> dict:
+    prices = await cache.daily_prices(origin, dest, start, end)
+    cheapest = sorted(prices, key=lambda d: prices[d]["price"])
+    fetched = await asyncio.gather(*(live.one_way(origin, dest, d) for d in cheapest[:detail_calls]), return_exceptions=True)
+    trips, warnings = [], []
+    for d, res in zip(cheapest, fetched):
+        if isinstance(res, Exception):
+            warnings.append(str(res))
+            continue
+        trips += [{"kind": "plain", "total": o["price"], "d": d.isoformat(), "leg": o, "url": res["url"],
+                   "depart": o["depart"]} for o in res["options"]]
+    if not prices:
+        warnings.append(f"No prices found for {origin}→{dest} in the return dates.")
+    estimates = [{"d": d.isoformat(), "estimate": prices[d]["price"]} for d in cheapest[:10]]
+    return {"trips": trips, "estimates": estimates, "warnings": warnings}
+
+
+def combine_round_trips(outbound: list[dict], returns: list[dict]) -> list[dict]:
+    rows = []
+    for out in outbound:
+        arrive = datetime.fromisoformat(out["leg2"]["arrive"])
+        valid = [r for r in returns if datetime.fromisoformat(r["depart"]) - arrive >= MIN_TURNAROUND]
+        if valid:
+            back = min(valid, key=lambda r: r["total"])
+            rows.append({**out, "outbound_total": out["total"], "return": back, "total": out["total"] + back["total"]})
+    rows.sort(key=lambda r: r["total"])
+    return rows
+
+
+async def run_round_trip(req: SearchRequest, ret: ReturnRequest, out_providers: tuple, ret_providers: tuple,
+                         airports: dict) -> dict:
+    """Outbound A→C→B and return B→A (or B→D→A) are searched independently, then paired by arrival time at B."""
+    req = replace(req, check_single_ticket=False)
+    ret_cache, ret_live = ret_providers
+    if ret.stopover:
+        back_req = replace(req, origin=req.destination, destination=req.origin, exit_start=ret.start, exit_end=ret.end,
+                           stay_min=ret.stay_min, stay_max=ret.stay_max, stay_unit=ret.stay_unit, via=ret.via)
+        out, back = await asyncio.gather(run_search(req, *out_providers, airports),
+                                         run_search(back_req, ret_cache, ret_live, airports))
+        returns = [{**r, "kind": "stopover", "depart": r["leg1"]["depart"]} for r in back["results"]]
+        return_estimates, return_hubs = back["estimates"], back["hubs"]
+    else:
+        out, back = await asyncio.gather(run_search(req, *out_providers, airports),
+                                         run_plain_return(req.destination, req.origin, ret.start, ret.end,
+                                                          ret_cache, ret_live))
+        returns, return_estimates, return_hubs = back["trips"], back["estimates"], []
+
+    results = combine_round_trips(out["results"], returns)
+    warnings = out["warnings"] + [f"Return: {w}" for w in back["warnings"]]
+    if out["results"] and returns and not results:
+        warnings.append("No return flight leaves at least 6 h after the outbound lands. Move the return dates later.")
+    stats = {"cached_calls": 0, "live_calls": 0, "live_cache_hits": 0, **out["stats"]}
+    stats["live_calls"] += ret_live.calls
+    stats["live_cache_hits"] += getattr(ret_live, "cache_hits", 0)
+    stats["cached_calls"] += 0 if ret_cache is ret_live else ret_cache.calls
+    return {"results": results[:20], "estimates": out["estimates"], "return_estimates": return_estimates,
+            "hubs": out["hubs"], "return_hubs": return_hubs, "warnings": list(dict.fromkeys(warnings)), "stats": stats}

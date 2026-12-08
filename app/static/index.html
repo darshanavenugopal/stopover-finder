@@ -29,6 +29,14 @@
 
   <form id="form" class="card">
     <div class="grid">
+      <label>Trip
+        <select id="tripType">
+          <option value="one_way">One way (A → C → B)</option>
+          <option value="round_trip">Round trip, plain return (B → A)</option>
+          <option value="round_trip_stopover">Round trip, stopover both ways</option>
+        </select></label>
+    </div>
+    <div class="grid">
       <label>From
         <input id="origin" required placeholder="Airport, e.g. YVR" list="originList" autocomplete="off">
         <datalist id="originList"></datalist></label>
@@ -42,7 +50,7 @@
     </div>
 
     <fieldset>
-      <legend>Stopover</legend>
+      <legend id="outLegend">Stopover</legend>
       <div class="grid">
         <label>Minimum <input id="stayMin" type="number" min="0" step="1" value="2" required></label>
         <label>Maximum <input id="stayMax" type="number" min="0" step="1" value="4" required></label>
@@ -57,6 +65,24 @@
       </div>
       <label>Stopover cities <span class="muted">(optional, comma-separated airport codes; leave empty to suggest hubs on the way)</span>
         <input id="via" placeholder="e.g. KEF, LHR, IST, DOH" autocomplete="off"></label>
+    </fieldset>
+
+    <fieldset id="returnBox" hidden>
+      <legend>Return</legend>
+      <div class="grid">
+        <label>Leave B between <input id="returnStart" type="date"></label>
+        <label>and <input id="returnEnd" type="date"></label>
+      </div>
+      <div id="returnStopover" hidden>
+        <div class="grid">
+          <label>Minimum stopover <input id="returnStayMin" type="number" min="0" step="1" value="2"></label>
+          <label>Maximum stopover <input id="returnStayMax" type="number" min="0" step="1" value="4"></label>
+          <label>Unit
+            <select id="returnStayUnit"><option value="nights">nights</option><option value="hours">hours</option></select></label>
+        </div>
+        <label>Return stopover cities <span class="muted">(optional; leave empty to suggest hubs on the way)</span>
+          <input id="returnVia" placeholder="e.g. IST, DOH" autocomplete="off"></label>
+      </div>
     </fieldset>
 
     <details>
@@ -75,7 +101,7 @@
             <option value="travelpayouts">Travelpayouts cache (free, sparse)</option>
           </select></label>
       </div>
-      <label class="check"><input id="singleTicket" type="checkbox"> Also price the top 3 as a single multi-city ticket (uses 3 more live searches)</label>
+      <label class="check" id="singleTicketRow"><input id="singleTicket" type="checkbox"> Also price the top 3 as a single multi-city ticket (uses 3 more live searches)</label>
     </details>
 
     <button type="submit" id="searchBtn" class="primary">Find cheapest stopover</button>
@@ -94,6 +120,11 @@
   <section id="estimatesCard" class="card" hidden>
     <h2>Shortlist <span class="muted">(cheapest 3 date pairs per city; flight details not checked)</span></h2>
     <div class="table-wrap"><table id="estimates"></table></div>
+  </section>
+
+  <section id="returnEstimatesCard" class="card" hidden>
+    <h2>Return shortlist <span class="muted">(cheapest dates; flight details not checked)</span></h2>
+    <div class="table-wrap"><table id="returnEstimates"></table></div>
   </section>
 
   <section id="hubsCard" class="card" hidden>

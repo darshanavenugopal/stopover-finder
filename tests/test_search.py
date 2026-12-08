@@ -98,3 +98,21 @@ def test_password_gate(monkeypatch):
     assert client.get("/api/airports?q=lis", headers={"Authorization": f"Basic {bad}"}).status_code == 401
     good = base64.b64encode(b"me:s3cret").decode()
     assert client.get("/api/airports?q=lis", headers={"Authorization": f"Basic {good}"}).status_code == 200
+
+
+def test_round_trip_plain_and_stopover():
+    from app.search import ReturnRequest, run_round_trip
+
+    r = req(live_budget=20)
+    for stopover in (False, True):
+        ret = ReturnRequest(start=r.exit_end + timedelta(days=8), end=r.exit_end + timedelta(days=12), stopover=stopover,
+                            stay_min=1, stay_max=3)
+        out_live, ret_live = DemoLive(AIRPORTS, "USD", "economy"), DemoLive(AIRPORTS, "USD", "economy")
+        out = asyncio.run(run_round_trip(r, ret, (out_live, out_live), (ret_live, ret_live), AIRPORTS))
+        assert out["results"] and out["return_estimates"]
+        assert out["stats"]["live_calls"] <= 20 + (20 if stopover else 4)
+        for x in out["results"]:
+            assert x["total"] == x["outbound_total"] + x["return"]["total"]
+            assert x["return"]["kind"] == ("stopover" if stopover else "plain")
+            assert x["return"]["depart"] > x["leg2"]["arrive"]
+        assert [x["total"] for x in out["results"]] == sorted(x["total"] for x in out["results"])

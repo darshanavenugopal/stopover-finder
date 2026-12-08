@@ -11,6 +11,8 @@ You enter From, To, a date range to leave in, the stopover length (nights or hou
 3. Checks the best combinations **on Google Flights** for actual flights, pairs them so the real stopover (arrival to departure at C) fits, and shows a ranked table with Google Flights links.
 4. Optionally prices the top 3 as a single multi-city ticket.
 
+**Round trips:** pick a trip type of *plain return* (B → A in a return date range; about 4 extra SerpApi searches) or *stopover both ways* (B → D → A with its own stopover length and cities; uses the search budget once per direction). Outbound and return are searched separately and paired so the return leaves at least 6 h after you land at B; results rank the cheapest whole-trip total. The single-ticket check is one-way only.
+
 A stopover trip is two independent one-way legs, so adding more stopover lengths doesn't add API calls.
 
 ## Keys (free)
