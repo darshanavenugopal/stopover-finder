@@ -250,8 +250,8 @@ async def run_plain_return(origin: str, dest: str, start: date, end: date, cache
 
 
 def earliest_arrival(req: SearchRequest) -> date:
-    """No return can leave B before the earliest possible leg-2 departure from C."""
-    return req.exit_start + timedelta(days=leg2_day_offsets(req).start)
+    """Earliest local date at B: leg 2 leaves C no earlier than this, minus a day for eastbound date-line crossings."""
+    return req.exit_start + timedelta(days=leg2_day_offsets(req).start - 1)
 
 
 def combine_round_trips(outbound: list[dict], returns: list[dict]) -> list[dict]:
