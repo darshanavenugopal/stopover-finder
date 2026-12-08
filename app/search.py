@@ -249,6 +249,11 @@ async def run_plain_return(origin: str, dest: str, start: date, end: date, cache
     return {"trips": trips, "estimates": estimates, "warnings": warnings}
 
 
+def earliest_arrival(req: SearchRequest) -> date:
+    """No return can leave B before the earliest possible leg-2 departure from C."""
+    return req.exit_start + timedelta(days=leg2_day_offsets(req).start)
+
+
 def combine_round_trips(outbound: list[dict], returns: list[dict]) -> list[dict]:
     rows = []
     for out in outbound:
@@ -266,6 +271,7 @@ async def run_round_trip(req: SearchRequest, ret: ReturnRequest, out_providers: 
     """Outbound A→C→B and return B→A (or B→D→A) are searched independently, then paired by arrival time at B."""
     req = replace(req, check_single_ticket=False)
     ret_cache, ret_live = ret_providers
+    ret = replace(ret, start=max(ret.start, earliest_arrival(req)))
     if ret.stopover:
         back_req = replace(req, origin=req.destination, destination=req.origin, exit_start=ret.start, exit_end=ret.end,
                            stay_min=ret.stay_min, stay_max=ret.stay_max, stay_unit=ret.stay_unit, via=ret.via)

@@ -193,3 +193,14 @@ def test_stop_and_duration_limits():
     live = DemoLive(AIRPORTS, "USD", "economy", max_stops=0)
     opts = asyncio.run(live.one_way("YVR", "LIS", date(2027, 1, 10)))["options"]
     assert opts and all(o["stops"] == 0 for o in opts)
+
+
+def test_round_trip_skips_return_dates_before_arrival():
+    from app.search import ReturnRequest, earliest_arrival, run_round_trip
+
+    r = req(live_budget=20)  # stay of 2+ nights: nothing can reach B before exit_start + 2 days
+    ret = ReturnRequest(start=r.exit_start, end=r.exit_end + timedelta(days=10))
+    a, b = DemoLive(AIRPORTS, "USD", "economy"), DemoLive(AIRPORTS, "USD", "economy")
+    out = asyncio.run(run_round_trip(r, ret, (a, a), (b, b), AIRPORTS))
+    assert out["return_estimates"]
+    assert all(date.fromisoformat(e["d"]) >= earliest_arrival(r) for e in out["return_estimates"])
