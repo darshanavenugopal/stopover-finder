@@ -74,6 +74,35 @@ def config():
     }
 
 
+class QuotaBody(BaseModel):
+    serpapi_key: str | None = None
+
+
+@app.post("/api/quota")
+async def quota(body: QuotaBody):
+    """SerpApi's account endpoint is free: it does not count as a search."""
+    key = body.serpapi_key or os.environ.get("SERPAPI_API_KEY")
+    if not key:
+        return None
+    async with httpx.AsyncClient() as client:
+        try:
+            r = await client.get("https://serpapi.com/account.json", params={"api_key": key}, timeout=20)
+            d = r.json()
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(502, "Could not read the SerpApi quota.")
+    if "error" in d:
+        raise HTTPException(400, f"SerpApi: {d['error']}")
+    return {
+        "plan": d.get("plan_name"),
+        "per_month": d.get("searches_per_month"),
+        "left": d.get("total_searches_left"),
+        "used_this_month": d.get("this_month_usage"),
+        "renews": d.get("plan_renewal_date"),
+        "hour_used": d.get("this_hour_searches"),
+        "hour_limit": d.get("account_rate_limit_per_hour"),
+    }
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True}

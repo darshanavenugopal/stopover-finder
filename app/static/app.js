@@ -178,7 +178,17 @@ async function search(ev) {
     $("status").textContent = "";
   } finally {
     $("searchBtn").disabled = false;
+    loadQuota();
   }
+}
+
+let QUOTA = null;
+
+function runBudget() {
+  const budget = Number($("liveBudget").value) || 0;
+  const google = $("shortlistSource").value === "google";
+  const trip = $("tripType").value;
+  return trip === "one_way" ? budget : trip === "round_trip" ? budget + (google ? 4 : 3) : budget * 2;
 }
 
 function updateEstimate() {
@@ -192,11 +202,39 @@ function updateEstimate() {
   if (trip === "one_way") $("estimate").textContent = `Uses up to ${budget} SerpApi searches${detail}.`;
   else if (trip === "round_trip") $("estimate").textContent = `Uses up to ${budget + (google ? 4 : 3)} SerpApi searches: ${budget} outbound${detail}, ${google ? 4 : 3} for the return.`;
   else $("estimate").textContent = `Uses up to ${budget * 2} SerpApi searches: ${budget} each way (${out} outbound and ${back} return stopover cities).`;
+  renderQuota();
+}
+
+function renderQuota() {
+  const el = $("quota");
+  if ($("demo").checked) { el.textContent = "Demo data: no searches used."; el.classList.remove("over"); return; }
+  if (!QUOTA) { el.textContent = ""; return; }
+  const q = QUOTA, need = runBudget();
+  const hourLeft = q.hour_limit != null && q.hour_used != null ? q.hour_limit - q.hour_used : null;
+  const renews = q.renews ? `, renews ${fmtDate(q.renews)}` : "";
+  let text = `This search: up to ${need} of your ${q.left} SerpApi searches left this month (${q.used_this_month} of ${q.per_month} used${renews}).`;
+  if (hourLeft != null) text += ` Hourly limit: ${hourLeft} of ${q.hour_limit} left this hour.`;
+  text += " Repeats within 6 h are free.";
+  const over = need > q.left || (hourLeft != null && need > hourLeft);
+  if (over) text += " Not enough left for the full budget: lower \"Max SerpApi searches per run\" or results may be partial.";
+  el.textContent = text;
+  el.classList.toggle("over", over);
+}
+
+async function loadQuota() {
+  QUOTA = null;
+  if ($("demo").checked) return renderQuota();
+  try {
+    const res = await fetch("api/quota", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serpapi_key: $("serpKey").value || null }) });
+    QUOTA = res.ok ? await res.json() : null;
+  } catch { QUOTA = null; }
+  renderQuota();
 }
 
 async function init() {
   loadPrefs();
-  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs", "tripType", "returnVia"]) $(id).addEventListener("input", updateEstimate);
+  for (const id of ["liveBudget", "shortlistSource", "via", "maxHubs", "tripType", "returnVia", "demo"]) $(id).addEventListener("input", updateEstimate);
   $("tripType").addEventListener("change", () => { updateTripType(); updateEstimate(); });
   updateTripType();
   updateEstimate();
@@ -209,8 +247,10 @@ async function init() {
     store.setItem("sf.tpToken", $("tpToken").value.trim());
     store.setItem("sf.demo", $("demo").checked ? "1" : "0");
     $("settings").hidden = true;
+    loadQuota();
   });
-  $("demo").addEventListener("change", () => store.setItem("sf.demo", $("demo").checked ? "1" : "0"));
+  $("demo").addEventListener("change", () => { store.setItem("sf.demo", $("demo").checked ? "1" : "0"); loadQuota(); });
+  loadQuota();
   try {
     const cfg = await (await fetch("api/config")).json();
     const k = cfg.server_keys;

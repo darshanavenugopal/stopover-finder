@@ -116,3 +116,13 @@ def test_round_trip_plain_and_stopover():
             assert x["return"]["kind"] == ("stopover" if stopover else "plain")
             assert x["return"]["depart"] > x["leg2"]["arrive"]
         assert [x["total"] for x in out["results"]] == sorted(x["total"] for x in out["results"])
+
+
+def test_quota_without_key(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    r = TestClient(app).post("/api/quota", json={})
+    assert r.status_code == 200 and r.json() is None
