@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .providers import DemoCache, DemoLive, DiskCache, ProviderError, SerpApiLive, TravelpayoutsCache
-from .search import DEFAULT_HUBS, ReturnRequest, SearchRequest, add_baggage, run_round_trip, run_search
+from .search import (DEFAULT_HUBS, ReturnRequest, SearchRequest, add_baggage, earliest_arrival, run_round_trip,
+                     run_search)
 
 ROOT = Path(__file__).resolve().parent.parent
 AIRPORTS = {a["code"]: a for a in json.loads((ROOT / "data" / "airports.json").read_text())}
@@ -196,6 +197,8 @@ async def search(body: SearchBody):
                         travel_class=body.travel_class, currency=body.currency.upper(), via=via,
                         max_detour=body.max_detour, max_hubs=body.max_hubs, live_budget=body.live_budget,
                         check_single_ticket=body.check_single_ticket)
+    if ret and ret.end < earliest_arrival(req):
+        raise HTTPException(400, f"The return dates end before you can reach {dest} (earliest {earliest_arrival(req):%b %d}). Move them later.")
 
     async with httpx.AsyncClient() as client:
         use_tp = body.shortlist_source == "travelpayouts"
