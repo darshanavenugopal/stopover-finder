@@ -161,3 +161,35 @@ def test_add_baggage_round_trip():
     assert bags.calls <= 9
     for row in out["results"][:3]:
         assert all("bags" in leg for leg in (row["leg1"], row["leg2"], row["return"]["leg"]))
+
+
+def test_stop_and_duration_limits():
+    import httpx
+    from app.providers import SerpApiLive
+
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        flights = [{"departure_airport": {"id": "YVR", "time": "2027-01-10 08:00"},
+                    "arrival_airport": {"id": "YUL", "time": "2027-01-10 16:00"}, "airline": "AC"}]
+        return httpx.Response(200, json={"best_flights": [
+            {"flights": flights, "price": 100, "total_duration": 300},
+            {"flights": flights * 2, "price": 90, "total_duration": 300},
+            {"flights": flights, "price": 80, "total_duration": 900}]})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            live = SerpApiLive("k", client, "USD", "economy", max_stops=0, max_hours=10)
+            res = await live.one_way("YVR", "YUL", date(2027, 1, 10))
+            await live._raw({"engine": "google_flights_calendar", "type": 2})
+            return res
+
+    res = asyncio.run(go())
+    assert [o["price"] for o in res["options"]] == [100]
+    assert seen[0]["stops"] == "1" and seen[0]["max_duration"] == "600"
+    assert seen[1]["stops"] == "1" and "max_duration" not in seen[1]
+
+    live = DemoLive(AIRPORTS, "USD", "economy", max_stops=0)
+    opts = asyncio.run(live.one_way("YVR", "LIS", date(2027, 1, 10)))["options"]
+    assert opts and all(o["stops"] == 0 for o in opts)

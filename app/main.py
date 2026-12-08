@@ -62,6 +62,8 @@ class SearchBody(BaseModel):
     return_via: list[str] = []
     airline_mode: Literal["any", "only", "exclude"] = "any"
     airlines: list[str] = []
+    max_stops: int | None = Field(None, ge=0, le=2)
+    max_hours: float | None = Field(None, gt=0, le=72)
     baggage_top: int = Field(0, ge=0, le=10)
     check_single_ticket: bool = False
     demo: bool = False
@@ -206,9 +208,10 @@ async def search(body: SearchBody):
 
         def providers():
             if body.demo:
-                live = DemoLive(AIRPORTS, req.currency, req.travel_class)
+                live = DemoLive(AIRPORTS, req.currency, req.travel_class, body.max_stops, body.max_hours)
                 return (DemoCache(AIRPORTS, req.currency) if use_tp else live), live
-            live = SerpApiLive(serp, client, req.currency, req.travel_class, disk_cache, airline_filter=filt)
+            live = SerpApiLive(serp, client, req.currency, req.travel_class, disk_cache, airline_filter=filt,
+                               max_stops=body.max_stops, max_hours=body.max_hours)
             return (TravelpayoutsCache(tp, client, req.currency) if use_tp else live), live
 
         try:

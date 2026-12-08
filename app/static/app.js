@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const store = window.localStorage;
-const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource", "tripType", "returnStayMin", "returnStayMax", "returnStayUnit", "returnVia", "airlineMode", "airlines", "baggageTop"];
+const FIELDS = ["origin", "destination", "stayMin", "stayMax", "stayUnit", "travelClass", "via", "currency", "maxDetour", "maxHubs", "liveBudget", "shortlistSource", "tripType", "returnStayMin", "returnStayMax", "returnStayUnit", "returnVia", "airlineMode", "airlines", "baggageTop", "maxStops", "maxHours"];
 const codes = (v) => v.split(/[,\s]+/).filter(Boolean);
 
 function esc(s) {
@@ -165,6 +165,8 @@ async function search(ev) {
     return_stay_unit: $("returnStayUnit").value, return_via: codes($("returnVia").value),
     airline_mode: $("airlineMode").value, airlines: $("airlines").value.split(",").map((x) => x.trim()).filter(Boolean),
     baggage_top: Number($("baggageTop").value),
+    max_stops: $("maxStops").value === "" ? null : Number($("maxStops").value),
+    max_hours: Number($("maxHours").value) || null,
     max_detour: Number($("maxDetour").value), max_hubs: Number($("maxHubs").value), live_budget: Number($("liveBudget").value),
     shortlist_source: $("shortlistSource").value,
     check_single_ticket: $("singleTicket").checked, demo: $("demo").checked,

@@ -64,6 +64,17 @@
           </select></label>
       </div>
       <div class="grid">
+        <label>Max stops per flight
+          <select id="maxStops">
+            <option value="">Any</option>
+            <option value="0">Nonstop only</option>
+            <option value="1">Up to 1 stop</option>
+            <option value="2">Up to 2 stops</option>
+          </select></label>
+        <label>Max hours per flight <span class="muted">(optional)</span>
+          <input id="maxHours" type="number" min="1" max="72" step="0.5" placeholder="Any"></label>
+      </div>
+      <div class="grid">
         <label>Airlines
           <select id="airlineMode">
             <option value="any">Any airline</option>

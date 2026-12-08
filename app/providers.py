@@ -107,6 +107,11 @@ def parse_serpapi_option(o: dict) -> dict | None:
     }
 
 
+def within_limits(o: dict, max_stops: int | None, max_minutes: int | None) -> bool:
+    return (max_stops is None or o["stops"] <= max_stops) and \
+        (not max_minutes or o.get("duration_min") is None or o["duration_min"] <= max_minutes)
+
+
 def parse_baggage(booking_options: list[dict]) -> dict:
     """Checked-bag allowance from Google Flights booking options; the first seller is usually the airline."""
     for bo in booking_options or []:
@@ -135,9 +140,11 @@ class SerpApiLive:
     URL = "https://serpapi.com/search.json"
 
     def __init__(self, key: str, client: httpx.AsyncClient, currency: str, travel_class: str,
-                 cache: DiskCache | None = None, concurrency: int = 4, airline_filter: dict | None = None):
+                 cache: DiskCache | None = None, concurrency: int = 4, airline_filter: dict | None = None,
+                 max_stops: int | None = None, max_hours: float | None = None):
         self.key, self.client, self.currency = key, client, currency.upper()
         self.airline_filter = airline_filter or {}
+        self.max_stops, self.max_minutes = max_stops, int(max_hours * 60) if max_hours else None
         self.travel_class = TRAVEL_CLASS_CODES[travel_class]
         self.cache = cache
         self.sem = asyncio.Semaphore(concurrency)
@@ -147,6 +154,10 @@ class SerpApiLive:
     async def _raw(self, params: dict) -> dict:
         params = {"engine": "google_flights", "hl": "en", "currency": self.currency,
                   "travel_class": self.travel_class, **self.airline_filter, **params}
+        if self.max_stops is not None:
+            params["stops"] = self.max_stops + 1  # Google: 1 nonstop, 2 up to 1 stop, 3 up to 2 stops
+        if self.max_minutes and params["engine"] == "google_flights":
+            params["max_duration"] = self.max_minutes
         cache_key = json.dumps(params, sort_keys=True)
         if self.cache and (hit := self.cache.get(cache_key)) is not None:
             self.cache_hits += 1
@@ -173,7 +184,7 @@ class SerpApiLive:
         data = await self._raw(params)
         return {
             "options": [p for o in (data.get("best_flights") or []) + (data.get("other_flights") or [])
-                        if (p := parse_serpapi_option(o))],
+                        if (p := parse_serpapi_option(o)) and within_limits(p, self.max_stops, self.max_minutes)],
             "url": data.get("google_flights_url"),
         }
 
@@ -242,7 +253,9 @@ class DemoLive:
     uses_quota = True
     AIRLINES = ["Demo Air", "Sample Airways", "Fictional Lines", "Placeholder Jet"]
 
-    def __init__(self, airports: dict, currency: str, travel_class: str):
+    def __init__(self, airports: dict, currency: str, travel_class: str,
+                 max_stops: int | None = None, max_hours: float | None = None):
+        self.max_stops, self.max_minutes = max_stops, int(max_hours * 60) if max_hours else None
         self.cache = DemoCache(airports, currency)
         self.mult = {"economy": 1.0, "premium_economy": 1.7, "business": 3.4}[travel_class]
         self.calls, self.cache_hits = 0, 0
@@ -264,7 +277,7 @@ class DemoLive:
                 "airlines": [self.AIRLINES[i % 4]], "flight_numbers": [f"DM {100 + i}"], "stops": i % 3, "via": [],
                 "duration_min": dur, "token": f"demo-{origin}-{dest}-{d}-{i}",
             })
-        return {"options": options, "url": None}
+        return {"options": [o for o in options if within_limits(o, self.max_stops, self.max_minutes)], "url": None}
 
     async def daily_prices(self, origin: str, dest: str, start: date, end: date) -> dict[date, dict]:
         res = await self.cache.daily_prices(origin, dest, start, end)

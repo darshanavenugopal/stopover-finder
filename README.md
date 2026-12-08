@@ -15,6 +15,8 @@ You enter From, To, a date range to leave in, the stopover length (nights or hou
 
 **Airlines:** choose *Only these* or *Exclude these* and list 2-letter airline codes (AC, BA) or alliances (Star Alliance, oneworld, SkyTeam). Google Flights applies the filter to every search, so it costs nothing extra. The Travelpayouts shortlist ignores it.
 
+**Stops and flight time:** set a maximum number of stops (nonstop, 1 or 2) and/or maximum hours for each flight (each leg, not the whole trip). Google Flights applies both, so they cost nothing extra. The calendar shortlist only applies the stop limit; flights over the hour limit are dropped in the live check.
+
 **Baggage:** under More options, check the checked-bag allowance for the top 3 or 5 results. Each distinct flight costs one extra SerpApi search (shown in the quota line). It reads the first seller's baggage note on Google Flights, usually the airline: *included*, a fee (e.g. $60), *not listed* (usually means extra), or *unknown*. Hover the note for the full text. It depends on the fare and seller, so confirm before booking.
 
 A stopover trip is two independent one-way legs, so adding more stopover lengths doesn't add API calls.
